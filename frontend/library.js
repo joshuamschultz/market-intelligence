@@ -573,6 +573,10 @@ async function renderSettings(env) {
   let jobsReady = false;
   let countsRequested = false;
   let destroyAiConnections;
+  let updateRun = { running: false, exitCode: null, lines: [] };
+  let updateThrough = '';
+  let autoUpdate = null;
+  let pollTimer;
   const counts = new Map();
   const tiles = [['Corporate action records','corporateActions'],['Dated float records','float'],['Dated share records','shares'],['Industry classifications','classification']];
   function quality() {
@@ -686,13 +690,48 @@ async function renderSettings(env) {
       }).join('')}
       <p class="muted section-space">Preparation and provider coverage are separate. A prepared calculation can still have missing source data.</p></section>`;
   }
+  function updateResult() {
+    const { running, exitCode, lines } = updateRun;
+    if (running) return 'Updating now. This can take several minutes.';
+    if (exitCode === 0) return `Up to date through ${updateThrough || config.status.latestDate}.`;
+    if (exitCode === 2) return `The update was put off. ${lines.at(-1) || ''}`;
+    return exitCode == null ? '' : lines.at(-1) || 'The update did not finish.';
+  }
+  function updatePanel() {
+    const auto = autoUpdate;
+    return `<section class="panel panel-body" id="update-panel"><div class="simple-row"><div>
+      <strong>Daily update</strong><span class="muted"> · gets prices, checks them, and prepares the analysis</span></div>
+      ${action(updateRun.running ? 'Updating…' : 'Update to latest day', 'update-latest', 'refresh', { className: 'primary', disabled: updateRun.running })}</div>
+      <p role="status" aria-live="polite"><strong>${safe(updateResult())}</strong></p>
+      ${updateRun.lines.length ? `<ul class="muted">${updateRun.lines.map((line) => `<li>${safe(line)}</li>`).join('')}</ul>` : ''}
+      ${auto ? `<label class="simple-row"><span><input type="checkbox" role="switch" data-change="auto-update"${auto.enabled ? ' checked' : ''}>
+        Update automatically every trading day at 4:45 PM Eastern</span>
+        <span class="muted">${auto.enabled ? `On. Runs after ${safe(auto.time)} Eastern.` : 'Off. Nothing runs by itself.'}</span></label>` : ''}</section>`;
+  }
+  function drawUpdate() {
+    const target = main.querySelector('#update-panel');
+    if (target) target.outerHTML = updatePanel();
+  }
+  async function pollUpdate() {
+    try {
+      updateRun = await env.api('data/update-latest', { plain: true, signal });
+      if (updateRun.exitCode === 0) updateThrough = (await env.api('data/status', { plain: true, signal })).latestDate || '';
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      updateRun = { running: false, exitCode: 1, lines: [error.message] };
+    }
+    if (!env.isActive()) return;
+    drawUpdate();
+    if (updateRun.running) pollTimer = setTimeout(pollUpdate, 3000);
+  }
+  signal.addEventListener('abort', () => clearTimeout(pollTimer), { once: true });
   function jobList() {
     return `<div class="stack"><div id="bootstrap-progress"${warehouse.bootstrap ? '' : ' hidden'}>${capturePanel()}</div><div id="preparation-progress">${preparationPanel()}</div><section class="panel panel-body">${panelHead('Background jobs', 'Warehouse imports, calculations, and research', [
       action('Check provider access', 'provider-probe', 'pulse'), action('Load market history', 'bootstrap-data', 'history'),
       action('Refresh reference data', 'reference-data', 'refresh'), action('Materialize history', 'materialize', 'chart'),
       action('Prepare standard analytics', 'prepare-standard', 'chart'), action('Prepare selected context', 'prepare-selected', 'settings'),
       action('Back up SQLite', 'backup', 'download'), ...(config.exportFormats?.includes('parquet') ? [action('Back up Parquet', 'backup-parquet', 'download')] : []),
-    ].join(''))}<div class="table-scroll" tabindex="0" role="region" aria-label="Background jobs"><table><thead><tr>
+    ].join(''))}<p class="muted">For the daily update, use 'Update to latest day'. The other buttons are for setup and repair.</p><div class="table-scroll" tabindex="0" role="region" aria-label="Background jobs"><table><thead><tr>
       <th>Job</th><th>Status</th><th>Progress</th><th>Updated</th></tr></thead><tbody id="job-rows">${jobRows()}</tbody></table></div></section></div>`;
   }
   async function loadQuality() {
@@ -738,7 +777,7 @@ async function renderSettings(env) {
   function draw() {
     destroyAiConnections?.();
     destroyAiConnections = undefined;
-    main.innerHTML=heading('Settings & Data','Inspect provider coverage, workspace definitions, and warehouse jobs.',action('Import data','import-data','plus',{className:'primary'}))+
+    main.innerHTML=heading('Settings & Data','Inspect provider coverage, workspace definitions, and warehouse jobs.',action('Import data','import-data','plus'))+updatePanel()+
       segment('settings-tab',[['quality','Data quality'],['config','Models & universes'],['jobs','Jobs & maintenance'],['journal','Market Journal'],['ai-connections','AI connections']],state.tab,'tabs')+
       (state.tab==='quality'?quality():state.tab==='config'?configurations():state.tab==='jobs'?jobList():
         state.tab==='ai-connections'?'<div id="ai-connections-settings"></div>':'<div id="journal-settings"></div>');
@@ -780,6 +819,16 @@ async function renderSettings(env) {
     },
     'retry-quality': () => loadQuality(),
     'import-data':()=>importEditor(env),
+    async 'update-latest'() {
+      updateRun = await env.api('data/update-latest', { plain: true, body: {}, signal });
+      drawUpdate();
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(pollUpdate, 3000);
+    },
+    async 'change:auto-update'(value, control) {
+      try { autoUpdate = await env.api('settings/auto-update', { plain: true, method: 'PUT', body: { enabled: control.checked }, signal }); }
+      finally { drawUpdate(); }
+    },
     'provider-probe':()=>launch('data/probe'),
     'bootstrap-data':()=>bootstrapEditor(env),
     'reference-data':()=>referenceEditor(env),
@@ -823,6 +872,13 @@ async function renderSettings(env) {
     'use-health':(id)=>env.go('settings',{healthModel:id}),
   });
   draw();
+  env.api('settings/auto-update', { plain: true, signal }).then((setting) => { autoUpdate = setting; drawUpdate(); }).catch(() => {});
+  env.api('data/update-latest', { plain: true, signal }).then((run) => {
+    if (!run.running) return;
+    updateRun = run;
+    drawUpdate();
+    pollTimer = setTimeout(pollUpdate, 3000);
+  }).catch(() => {});
   if (state.tab === 'quality') await loadQuality();
 }
 

@@ -7,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bulkSessionStatus, CALCULATION_VERSION, dailyPublication, openDatabase } from './database.mjs';
 import { expectedSessions, latestFinalizableSession, shiftDate } from './calendar.mjs';
 import { journalDueDate } from './journal.mjs';
+import { autoUpdateSetting, createUpdateRunner, saveAutoUpdate } from './auto-update.mjs';
+import { runWorkspace } from '../scripts/workspace.mjs';
 import { createService, dailyCaptureAvailability, defaultMarketSyncAfter, hasUnprovedDailyGap, marketSyncAfter,
   orderedDailyPoint, orderedDailyTarget, scheduledJournalReadiness, scheduledPrecomputeKey } from './service.mjs';
 import { runningRelease } from '../scripts/release.mjs';
@@ -90,7 +92,7 @@ export async function buildInformation() {
   return metadata;
 }
 
-export function createHandler({ service, token = '', host = '127.0.0.1', research, access, researchRuntime }) {
+export function createHandler({ service, token = '', host = '127.0.0.1', research, access, researchRuntime, autoUpdate, updateRunner }) {
   const isLocal = loopbackNames.has(host);
   const researchHttp = research && access ? createResearchHttp({ research, access }) : null;
   return async (req, res) => {
@@ -116,6 +118,16 @@ export function createHandler({ service, token = '', host = '127.0.0.1', researc
           if (remote !== req.headers.host) return json(403, { error: 'Cross-origin mutation is denied' });
         }
         if (pathname === '/api/v1/build' && ['GET', 'HEAD'].includes(req.method)) return json(200, await buildInformation());
+        if (pathname === '/api/v1/settings/auto-update' && autoUpdate) {
+          if (['GET', 'HEAD'].includes(req.method)) return json(200, autoUpdateSetting(autoUpdate));
+          if (req.method === 'PUT') return json(200, saveAutoUpdate(autoUpdate, await readBody(req)));
+          return json(405, { error: 'Automatic update method is unavailable' });
+        }
+        if (pathname === '/api/v1/data/update-latest' && updateRunner) {
+          if (['GET', 'HEAD'].includes(req.method)) return json(200, updateRunner.state());
+          if (req.method === 'POST') return json(202, updateRunner.start());
+          return json(405, { error: 'Update method is unavailable' });
+        }
         if (pathname === '/api/v1/research-access' || pathname.startsWith('/api/v1/research-access/')) {
           if (!access) return json(404, { error: 'Research access is unavailable' });
           if (pathname === '/api/v1/research-access') {
@@ -148,9 +160,9 @@ export function createHandler({ service, token = '', host = '127.0.0.1', researc
   };
 }
 
-export function createDailyTick(service, db, { after = defaultMarketSyncAfter, providerEnabled = false,
+export function createDailyTick(service, db, { after: afterSetting = defaultMarketSyncAfter, providerEnabled: providerSetting = false,
   config = process.env, now = () => new Date() } = {}) {
-  after = marketSyncAfter(after);
+  const read = (setting) => (typeof setting === 'function' ? setting() : setting);
   const eligible = (date) => bulkSessionStatus(db, date, { verifiedOnly: true });
   const active = db.prepare("SELECT 1 FROM jobs WHERE type=? AND status IN ('queued','running') LIMIT 1");
   const completedNasdaq = db.prepare(`SELECT 1 FROM jobs WHERE type='nasdaq-refresh' AND status='complete'
@@ -167,6 +179,8 @@ export function createDailyTick(service, db, { after = defaultMarketSyncAfter, p
   };
   const attempted = (stage, scope, stamp) => lastAttempts.set(stage, { scope, stamp });
   return () => {
+    const after = marketSyncAfter(read(afterSetting));
+    const providerEnabled = Boolean(read(providerSetting));
     const clock = now();
     const finalized = latestFinalizableSession(clock, after);
     const stamp = clock.getTime();
@@ -253,8 +267,9 @@ export function createDailyTick(service, db, { after = defaultMarketSyncAfter, p
   };
 }
 
-function schedule(service, db, after, providerEnabled) {
-  const tick = createDailyTick(service, db, { after, providerEnabled });
+function schedule(service, db, hasProviderKey) {
+  const setting = () => autoUpdateSetting(db);
+  const tick = createDailyTick(service, db, { after: () => setting().time, providerEnabled: () => setting().enabled && hasProviderKey });
   const run = () => {
     try { tick(); } catch (error) { console.error('Daily workspace update failed:', error.message); }
   };
@@ -283,9 +298,9 @@ export function startServer() {
   const research = createResearchEngine(researchDb, { workspaceWriter });
   const workspace = release ? resolve(codeRoot, '../../..') : codeRoot;
   const researchRuntime = { command: process.execPath, scriptPath: resolve(workspace, 'scripts/research-mcp.mjs'), database: warehouse };
-  const server = createServer(createHandler({ service, token, host, research, access, researchRuntime }));
-  const timer = schedule(service, db, cutoff,
-    process.env.MARKET_SYNC === '1' && Boolean(process.env.EODHD_API_KEY));
+  const server = createServer(createHandler({ service, token, host, research, access, researchRuntime, autoUpdate: db,
+    updateRunner: createUpdateRunner({ run: (print) => runWorkspace(['update', '--wait-analysis'], { workspace, print }) }) }));
+  const timer = schedule(service, db, Boolean(process.env.EODHD_API_KEY));
   server.on('close', () => {
     clearInterval(timer);
     if (researchDb !== db) researchDb.close();
