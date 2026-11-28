@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 
-test('Ticker routes send the explicit reference cutoff, clear it on context changes, and return to verified latest', async (t) => {
+test('Ticker routes send the explicit reference cutoff, clear it on context changes, and return to the latest captured session', async (t) => {
   const symbol = 'security:PPG';
   const pinnedDate = '2026-11-19';
   const cutoff = '2026-11-20';
@@ -94,7 +94,7 @@ test('Ticker routes send the explicit reference cutoff, clear it on context chan
   const latest = await nextRead(() => document.querySelector('[data-action="current"]').click());
   assert.equal(latest.date, undefined);
   assert.equal(latest.observedReferenceDate, undefined);
-  assert.equal(latest.dataVersion, '55', 'default readiness can use the resolved server cutoff');
+  assert.equal(latest.dataVersion, '57', 'Latest must select the latest warehouse revision, even while its calculations are pending');
   assert.equal(preparations.at(-1).context.followLatest, true);
   assert.equal(preparations.at(-1).context.observedReferenceDate, undefined);
 });

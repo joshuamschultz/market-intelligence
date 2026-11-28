@@ -555,8 +555,8 @@ test('workspace search, route help, backdrop dismissal, and preparation preserve
   status.dataVersion = 22;
   status.latestAnalysis = { date: status.latestDate, dataVersion: 21 };
   $('#historical-replay [data-action="current"]').click();
-  await until(() => $('#historical-replay').hidden && tickerRequests().at(-1)?.params.dataVersion === '21'
-    && !$('main').hasAttribute('aria-busy'), 'latest ticker uses fresh prepared revision');
+  await until(() => $('#historical-replay').hidden && tickerRequests().at(-1)?.params.dataVersion === '22'
+    && !$('main').hasAttribute('aria-busy'), 'Latest ticker selects the actual latest warehouse revision');
   assert.equal(hashParams().has('date'), false);
   assert.equal(hashParams().get('symbol'), 'fixture:TEST');
   assert.equal(hashParams().get('universe'), 'us-extended');
@@ -570,8 +570,8 @@ test('workspace search, route help, backdrop dismissal, and preparation preserve
   status.latestAnalysis = { date: status.latestDate, dataVersion: 11 };
   $('#historical-replay [data-action="current"]').click();
   await until(() => $('#historical-replay').hidden && !hashParams().has('date') && !$('main').hasAttribute('aria-busy'),
-    'return preserves a newer pinned receipt when preparation status is stale');
-  assert.equal(hashParams().get('dataVersion'), '22');
+    'return selects the current warehouse without retaining an obsolete revision pin');
+  assert.equal(hashParams().has('dataVersion'), false);
   assert.equal(tickerRequests().at(-1).params.dataVersion, '22');
 
   window.location.hash = `#chartbook?${params}&book=journal-review&symbol=fixture%3ATEST`;

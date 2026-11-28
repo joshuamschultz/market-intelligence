@@ -1076,7 +1076,8 @@ function preparationSummary(db, version) {
     stage.total++;
     stage.complete += Number(target.status === 'complete');
     groups.set(target.universe, group);
-    if (target.label !== 'Registered calculation') {
+    // Registered current recipes can replace standard jobs. Short registered histories do not certify a full archive.
+    if (target.label !== 'Registered calculation' || target.phase === 'current') {
       const key = JSON.stringify([target.universe, target.universeVersion, target.model, target.modelVersion,
         target.basis, target.benchmark, target.classification, target.reference, target.date]);
       const point = contexts.get(key) || { universe: target.universe, universeVersion: target.universeVersion,
@@ -2052,15 +2053,17 @@ export async function performJob(db, type, payload, { provider = EodhdProvider()
         const point = engine.context(member.context);
         const sessions = expectedSessions(result.from, result.to).length;
         prepareStandardHealth(db, engine, { ...point, date: result.to, requestedDate: result.to }, { from: result.from, limit: sessions });
-        if (!result.continuation && payload.phase === 'history' && point.universe.id === 'nyse' && point.model.id === 'composite'
+        if (!result.continuation && ['recent', 'history'].includes(payload.phase) && point.universe.id === 'nyse' && point.model.id === 'composite'
           && point.basis === 'reconstructed' && point.referenceMode === 'as-of' && !point.breadthKeys.length
           && point.classification === summationContext(db, engine, point).classification) {
-          result.summation = prepareNyseSummation(db, engine, point);
+          // Recent archives omit the original seed; use the bounded advance/decline pass for a valid full-seed series.
+          result.summation = prepareNyseSummation(db, engine, point, { batch: payload.phase === 'recent' });
         }
       }
-      if (!result.continuation && payload.phase === 'history') {
+      if (!result.continuation && ['recent', 'history'].includes(payload.phase)) {
         const requested = payload.contexts.map(({ context, rank }) => ({ config: engine.context(context), rank }));
-        result.groupMembership = requirePreparedGroupMemberships(prepareGroupMemberships(db, engine, requested));
+        const membership = prepareGroupMemberships(db, engine, requested);
+        result.groupMembership = payload.phase === 'history' ? requirePreparedGroupMemberships(membership) : membership;
       }
       return result;
     }
@@ -2372,12 +2375,17 @@ export function createService({ db, provider, journalClient, workers = true, pre
   }
 
   function prepareCapturedCurrent({ date, version = dataVersion(db) }) {
-    const { base, basePoint, custom } = preparationWorkspaceScopes(db, engine, { date, version });
-    const specs = preparationSpecs(db, engine, base, { custom }).filter((spec) => spec.phase === 'current'
+    const { base, basePoint, custom, rangeInputs } = preparationWorkspaceScopes(db, engine, { date, version });
+    const specs = preparationSpecs(db, engine, base, { custom }).filter((spec) => ['current', 'recent'].includes(spec.phase)
       && spec.context.date === date && spec.context.dataVersion === version);
     const calculations = batchPreparationSpecs(engine, specs);
     const details = detailSpec(engine, basePoint, { followLatest: true });
-    const result = enqueuePreparation(db, [details, ...calculations], { supersedeBefore: version });
+    const windows = [...new Set(rangeInputs.flatMap((input) => input.rangeWindows || []))].sort((a,b) => a-b);
+    const ranges = [];
+    for (let index=0; index<windows.length; index+=16) {
+      ranges.push({ ...rangeSpec(engine, basePoint, windows.slice(index,index+16)), followLatest: true, calculationVersion: CALCULATION_VERSION });
+    }
+    const result = enqueuePreparation(db, [details, ...ranges, ...calculations], { supersedeBefore: version });
     if (result.queued) schedulePump();
     return result;
   }
@@ -2510,7 +2518,7 @@ export function createService({ db, provider, journalClient, workers = true, pre
         if (preparedOnly) {
           const current = asContext(extra);
           if ((engine.snapshotAvailable(current) || hasPreparedSnapshot(db, engine, current)) &&
-            preparationStatus(db, engine, current, 'recent').preparationState === 'complete') return current;
+            preparationStatus(db, engine, current, 'current').preparationState === 'complete') return current;
         }
         const ready = latestAnalysis(db, dataVersion(db), { requirePrecompute: preparedOnly });
         return asContext(ready ? { ...extra, date: ready.date, dataVersion: ready.dataVersion } : extra);

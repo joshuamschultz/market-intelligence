@@ -207,7 +207,7 @@ function requestFor(context, observe) {
 
 function snapshotContext() {
   const context = currentContext();
-  const dataVersion = context.dataVersion ?? analysisStatus?.dataVersion;
+  const dataVersion = context.dataVersion ?? (context.date ? config?.status?.dataVersion : analysisStatus?.dataVersion);
   const liveListDate = currentListRoute() ? analysisStatus?.latestDate : null;
   return { ...context, ...(dataVersion == null ? {} : { dataVersion }), ...(liveListDate ? { date: liveListDate } : {}) };
 }
@@ -251,7 +251,7 @@ const contextPinned = ({ state } = route) => Boolean(state.date || state.dataVer
 function preparedAnalysisStatus(status, { allowPinned = false, selection = route } = {}) {
   if (!status?.preparation?.total || !allowPinned && contextPinned(selection)) return null;
   const point = currentPreparationPoint(status, selection);
-  return point?.stages?.current === 'complete' && point.stages.recent === 'complete'
+  return point?.stages?.current === 'complete'
     ? { ...status, latestDate: point.date, dataVersion: status.preparation.dataVersion, appliedAt: undefined } : null;
 }
 function currentPreparationPoint(status, selection = route) {
@@ -295,9 +295,12 @@ function canRefreshList() {
   return !store[route.page]?.selected?.size;
 }
 function initialAnalysisStatus(status) {
+  const prepared = config?.automaticPreparation && listAnalysisStatus(status, { allowPinned: true });
   try {
     const saved = JSON.parse(window.sessionStorage.getItem(analysisStorageKey));
-    if (Number.isInteger(saved?.dataVersion) && saved.dataVersion <= status.dataVersion && saved.latestDate) return saved;
+    if (Number.isInteger(saved?.dataVersion) && saved.dataVersion <= status.dataVersion && saved.latestDate) {
+      return prepared && newerAnalysis(prepared, saved) ? prepared : saved;
+    }
   } catch {
     // A new tab defaults to the current warehouse revision.
   }
@@ -1004,9 +1007,8 @@ async function returnToLatest() {
     const screen = fresh.screens.find(({ id }) => id === original.state.screen);
     const patch = { date: null, dataVersion: null, observedReferenceDate: null,
       ...(screen && savedScreenRoute(screen.definition).date ? { screen: null } : {}) };
-    const selection = routeFromUrl(routeUrl(route.page, patch, true));
-    const ready = listAnalysisStatus(fresh.status, { selection }) ||
-      (!fresh.automaticPreparation || !fresh.status?.preparation?.total ? fresh.status : null);
+    // Latest is the latest captured session. Pending calculations must not silently rewind the date.
+    const ready = fresh.status;
     const minimum = Math.max(Number(view.dataVersion || 0), Number(analysisStatus?.dataVersion || 0));
     if (ready?.latestDate && Number(ready.dataVersion) >= minimum && ready.latestDate >= (view.date || '')) {
       applyAnalysisStatus(ready);
@@ -1022,6 +1024,10 @@ async function returnToLatest() {
 }
 
 async function selectContext(patch) {
+  if (Object.hasOwn(patch, 'date') && !Object.hasOwn(patch, 'dataVersion')) {
+    // A new session cannot be read from the previous session's pinned source revision.
+    patch = { ...patch, dataVersion: null };
+  }
   const page = route.page;
   const hash = routeUrl(page, patch, true);
   if (hash === location.hash) return;
@@ -1065,7 +1071,7 @@ document.addEventListener('change', async (event) => {
   if (kind === 'context') {
     const key = control.dataset.value;
     const versions = key === 'universe' || key === 'model' ? { [`${key}Version`]: null } : {};
-    if (key === 'date') versions.dataVersion = control.value ? snapshotContext().dataVersion : null;
+    if (key === 'date') versions.dataVersion = control.value ? config?.status?.dataVersion : null;
     await selectContext({ ...versions, [key]: control.value === 'auto' ? null : control.value });
   } else if (kind === 'saved-view' && control.value) {
     const saved = config.screens.find(({ id }) => id === control.value);
