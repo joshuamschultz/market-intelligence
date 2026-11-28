@@ -4,6 +4,7 @@ import test from 'node:test';
 import { openDatabase } from '../backend/database.mjs';
 import { autoUpdateSetting, createUpdateRunner, saveAutoUpdate } from '../backend/auto-update.mjs';
 import { createDailyTick, createHandler } from '../backend/server.mjs';
+import { createService } from '../backend/service.mjs';
 
 const memory = (t) => {
   const db = openDatabase(':memory:');
@@ -26,6 +27,21 @@ test('automatic update setting rejects bad input', (t) => {
     assert.throws(() => saveAutoUpdate(db, body), { status: 400 });
   }
   assert.deepEqual(autoUpdateSetting(db, {}), { enabled: false, time: '16:45' });
+});
+
+test('data status reports the saved scheduler time and switch instead of stale environment settings', async (t) => {
+  const db = memory(t);
+  const previous = process.env.EODHD_API_KEY;
+  process.env.EODHD_API_KEY = 'fixture-key';
+  t.after(() => { if (previous == null) delete process.env.EODHD_API_KEY; else process.env.EODHD_API_KEY = previous; });
+  const { dispatch } = createService({ db, workers: false });
+  saveAutoUpdate(db, { enabled: true, time: '17:10' });
+  let result = await dispatch({ url: '/api/v1/data/status' });
+  assert.equal(result.body.captureSchedule.after, '17:10');
+  assert.equal(result.body.captureSchedule.enabled, true);
+  saveAutoUpdate(db, { enabled: false });
+  result = await dispatch({ url: '/api/v1/data/status' });
+  assert.equal(result.body.captureSchedule.enabled, false);
 });
 
 test('daily tick re-reads the switch and time on every run', (t) => {

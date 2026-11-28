@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { autoUpdateSetting } from './auto-update.mjs';
 import { totalmem } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import { gzipSync, gunzipSync } from 'node:zlib';
@@ -88,13 +89,16 @@ function availabilityClock(date, now, after, ordered) {
 export function dailyCaptureAvailability(db, date, now, after = defaultMarketSyncAfter, { ordered = false } = {}) {
   const raw = rawBulkReceipt(db, date);
   const verified = bulkSessionStatus(db, date, { verifiedOnly: true });
-  const jobs = db.prepare(`SELECT status,updated_at FROM jobs WHERE type='provider-import'
+  const jobs = db.prepare(`SELECT status,updated_at,json_extract(payload,'$.captureDay') AS captureDay FROM jobs WHERE type='provider-import'
     AND json_extract(payload,'$.scheduledFor')=? AND json_type(payload,'$.captureAttempt')='integer' ORDER BY rowid`).all(date);
-  const previous = jobs.at(-1);
   const { today, elapsed, inWindow, historical } = availabilityClock(date, now, after, ordered);
-  const attempts = jobs.length;
+  // A partial close must not permanently consume the recovery budget for later days.
+  const budget = historical ? jobs.filter((job) => (job.captureDay || marketDay(job.updated_at)) === today) : jobs;
+  const previous = budget.at(-1);
+  const attempts = budget.length;
   const record = { date, after, timezone: 'America/New_York', retryOffsetsMinutes: dailyCaptureOffsets,
-    availabilityMinutes: dailyAvailabilityMinutes, attempts, maxAttempts: dailyCaptureOffsets.length, receipt: raw, due: false };
+    availabilityMinutes: dailyAvailabilityMinutes, attempts, totalAttempts: jobs.length,
+    ...(historical && { captureDay: today }), maxAttempts: dailyCaptureOffsets.length, receipt: raw, due: false };
   if (verified) return { ...record, state: 'verified' };
   if (jobs.some(({ status }) => status === 'running' || status === 'queued')) return { ...record, state: 'capturing' };
   if ((inWindow || historical) && attempts < dailyCaptureOffsets.length) {
@@ -1104,7 +1108,8 @@ function preparationSummary(db, version) {
 function localStatus(db, requirePrecompute = process.env.MARKET_PRECOMPUTE === '1') {
   const status = warehouseStatus(db);
   const now = new Date();
-  const after = marketSyncAfter(process.env.MARKET_SYNC_AFTER);
+  const automaticUpdate = autoUpdateSetting(db);
+  const after = marketSyncAfter(automaticUpdate.time);
   const session = latestFinalizableSession(now, after);
   const backup = db.prepare(`SELECT id,updated_at,result FROM jobs WHERE type='backup' AND status='complete'
     AND json_extract(result,'$.quickCheck')='ok' ORDER BY updated_at DESC LIMIT 1`).get();
@@ -1115,7 +1120,7 @@ function localStatus(db, requirePrecompute = process.env.MARKET_PRECOMPUTE === '
     analysisReadiness.reason = 'verified_baseline_required';
   }
   const scheduledDate = requirePrecompute && status.latestDate && status.latestDate <= session ?
-    orderedDailyTarget({ date: status.latestDate, ready: analysisReadiness.state === 'ready',
+    orderedDailyTarget({ date: status.latestDate, ready: process.env.MARKET_CAPTURE_AHEAD === '1' || analysisReadiness.state === 'ready',
       nextDate: nextDailySession(status.latestDate) }, session) : session;
   const preparation = preparationSummary(db, status.dataVersion);
   const current = preparation.phases.current;
@@ -1126,7 +1131,8 @@ function localStatus(db, requirePrecompute = process.env.MARKET_PRECOMPUTE === '
     currentReadiness: { state: currentReadiness, date: analysis?.date ?? null, dataVersion: analysis?.dataVersion ?? null },
     lastVerifiedBackup: backup ? { jobId: backup.id, completedAt: verified.completedAt ?? backup.updated_at,
       dataVersion: verified.dataVersion, latestDate: verified.latestDate, bytes: verified.bytes, sha256: verified.sha256 } : null,
-    preparation, captureSchedule: { enabled: process.env.MARKET_SYNC === '1' && !!process.env.EODHD_API_KEY,
+    preparation, captureSchedule: { enabled: automaticUpdate.enabled && !!process.env.EODHD_API_KEY,
+      mode: process.env.MARKET_CAPTURE_AHEAD === '1' ? 'capture-ahead' : 'verified-order',
       ...dailyCaptureAvailability(db, scheduledDate, now, after, { ordered: requirePrecompute }) } };
 }
 
@@ -1934,7 +1940,7 @@ export async function performJob(db, type, payload, { provider = EodhdProvider()
     return { ...study, excludedRetrospective: study.selectionCounts.retrospectiveExcluded };
   }
   if (type === 'provider-probe') return provider.capabilities(payload);
-  const orderedDaily = payload.orderedDaily || payload.scheduledFor && process.env.MARKET_PRECOMPUTE === '1';
+  const orderedDaily = payload.orderedDaily || !payload.captureOnly && payload.scheduledFor && process.env.MARKET_PRECOMPUTE === '1';
   if (orderedDaily && ['provider-reference', 'nasdaq-refresh'].includes(type)) {
     requireWritableRawFacts(db);
     const point = orderedDailyPoint(db);
@@ -2363,6 +2369,17 @@ export function createService({ db, provider, journalClient, workers = true, pre
     }
     const job = enqueue('production-precompute', { scheduledFor: config.date, context: preparationInput(config) }, key);
     return { jobs: [job], queued: 1 };
+  }
+
+  function prepareCapturedCurrent({ date, version = dataVersion(db) }) {
+    const { base, basePoint, custom } = preparationWorkspaceScopes(db, engine, { date, version });
+    const specs = preparationSpecs(db, engine, base, { custom }).filter((spec) => spec.phase === 'current'
+      && spec.context.date === date && spec.context.dataVersion === version);
+    const calculations = batchPreparationSpecs(engine, specs);
+    const details = detailSpec(engine, basePoint, { followLatest: true });
+    const result = enqueuePreparation(db, [details, ...calculations], { supersedeBefore: version });
+    if (result.queued) schedulePump();
+    return result;
   }
 
   const historyFor = (config, options) => thinHistory(db, engine, config, options, enqueue, preparedOnly);
@@ -3086,6 +3103,7 @@ export function createService({ db, provider, journalClient, workers = true, pre
     return { ...defaults, observedReferenceDate: engine.context(defaults).observedReferenceDate };
   },
     prepareStandard: prepareScheduled,
+    prepareCurrent: prepareCapturedCurrent,
     journalConfiguration() {
       const { model, modelVersion, reference, ...context } = workspaceDefaults(db);
       return { ...context, analysisModel: model, analysisModelVersion: modelVersion, referenceMode: reference };

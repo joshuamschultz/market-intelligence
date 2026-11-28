@@ -279,6 +279,7 @@ Copy `.env.example` to `.env` and set what you need. Keep `.env` private.
 | `MARKET_SYNC` | `0` | Set to `1` for scheduled daily price imports. |
 | `MARKET_SYNC_AFTER` | `16:30` | Time (America/New_York) the daily import runs. |
 | `MARKET_PRECOMPUTE` | `0` | Set to `1` to run calculations after each import. |
+| `MARKET_CAPTURE_AHEAD` | `0` | Set to `1` to keep prices and current views advancing when coverage or full analysis is incomplete; partial coverage stays labeled. |
 | `MARKET_REFERENCE_SYNC` | `0` | Set to `1` to refresh reference data on a schedule. |
 | `MARKET_NASDAQ_SYNC` | `0` | Set to `1` to refresh the Nasdaq industry directory. |
 | `MARKET_BACKUP` | `0` | Set to `1` for automatic SQLite backups. |
@@ -387,7 +388,7 @@ Source package version: **0.3.4**. Use `/api/v1/build` or `data/active-release.j
 | Daily ordered catch-up | 🟡 | Tested on synthetic data; no live provider day observed yet |
 | Cold five-year rebuild speed | 🟡 | 72.6 minutes vs a 10-minute target |
 | Research API and MCP server | 🟡 | Implemented and tested in source; no external client/provider account has been connected |
-| Docker deployment | ⚪ | Config present, not verified |
+| Docker deployment | ✅ | Verified on Linux arm64 with systemd and private Tailscale HTTPS |
 
 Open items: [Remaining work](docs/REMAINING-WORK.md) · [Performance acceptance](docs/PERFORMANCE-ACCEPTANCE.md)
 

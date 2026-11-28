@@ -2,7 +2,7 @@
 
 ## Requirements and local preview
 
-- Node.js 24 or newer; no npm runtime packages are required.
+- Node.js 26 is used by the container. Native installs support `^24.15.0` or `>=26.0.0`; install locked dependencies with `npm ci` (or `npm ci --omit=dev` for production).
 - Keep `.env` private. `EODHD_API_KEY` is read by server-side scripts only; never put credentials in frontend files, documentation, screenshots, or command output.
 - Default host/port: `127.0.0.1:4173`. Default warehouse: `data/market.sqlite`. Override with `HOST`, `PORT`, and `MARKET_DB`.
 
@@ -180,9 +180,19 @@ The local workspace permissions were checked: `data/` is mode 0700; database and
 
 ## Deployment and access controls
 
-Dockerfile/Compose configuration is present, with a loopback-published port and persistent `market-data` volume, but the image build, container runtime, and network behavior are **unverified**. The Compose file does not install DuckDB or pass the local DuckDB path to the container. Before relying on Parquet in Docker, provide/install a compatible Linux CLI and configure `MARKET_DUCKDB_BIN`; do not use the workspace's macOS arm64 executable. Configure a long `MARKET_ACCESS_TOKEN` before using a non-loopback `HOST`; the server requires at least 20 characters for a non-loopback bind. Keep API/provider credentials server-side and terminate public HTTPS at a trusted reverse proxy if remote access is intentionally configured.
+Docker Compose mounts the deployment's `./data` directory at `/app/data` and publishes port 4173 only on host loopback. The image installs production npm dependencies and the Linux DuckDB 2.0.1 CLI. The private `.env` supplies provider keys and scheduling settings; container paths, host, and port are set by Compose. Set `MARKET_ACCESS_TOKEN` to a private random value of at least 20 characters. The browser uses HTTP Basic authentication: any username, with the access token as the password.
+
+The systemd unit in `deploy/market-intelligence.service` targets `/home/joshuamschultz/market-intelligence` on `dev`. Install it in `/etc/systemd/system/`, run `systemctl daemon-reload`, and enable it with `systemctl enable --now market-intelligence`. Docker's `unless-stopped` policy recovers process crashes; systemd starts the deployment on boot and supports `systemctl restart market-intelligence`. Inspect it with `systemctl status market-intelligence` and `docker compose logs --tail=100`. Build image changes with `docker compose build` before restarting the service.
+
+Tailscale Serve exposes this deployment privately at `https://dev.tailf90382.ts.net:4173` using `tailscale serve --bg --https=4173 http://127.0.0.1:4173`. This separate listener preserves other Serve applications on the host. The container must use its configured non-loopback `HOST`; the application's loopback-only hostname check rejects a Tailscale browser hostname. Do not enable Funnel for this deployment.
+
+For migration, stop the original server and writers, checkpoint SQLite, and transfer a consistent warehouse plus `data/.journal-key`, the adjacent `market.sqlite.research-access.sqlite` database, and `data/raw/`. Verify the destination checksum and SQLite integrity before first startup. Keep the original service stopped after cutover so schedules and saved research do not diverge. The macOS `data/bin/duckdb` binary and machine-specific release pointers do not belong in the Linux runtime.
+
+`deploy/verify-warehouse.mjs` compares recorded counts and dates and verifies Journal credential decryption without printing credentials. It runs full SQLite `quick_check` by default. For a frozen source snapshot that already passed full `quick_check`, its optional proof arguments accept that report with `warehouseSha256` plus the independently computed destination checksum file; the output records this integrity basis explicitly. `deploy/smoke-live.mjs` checks authentication, frontend assets, origin handling, and live data routes through a supplied base URL.
 
 The server's automatic market sync is opt-in and follows the US market calendar/finalization delay. Long-running jobs use a persisted FIFO queue with one active job per workspace; queued jobs survive service restarts, and a failed job releases the next queue slot. Worker checkpoints are best-effort and occur outside business transactions. After an interrupted active job, inspect `/api/v1/jobs` and its checkpoint before resubmitting.
+
+The `dev` deployment uses `MARKET_CAPTURE_AHEAD=1`: new finalized price sessions continue to be captured when an earlier session has partial coverage or unfinished full analysis. Current calculations and charts are prepared from captured data, with their existing coverage warnings retained; this mode does not grant a verified publication or full-analysis receipt. The default `0` retains strict capture-and-analysis ordering. In both modes, historical capture recovery within the seven-day source window gets at most four attempts per Eastern calendar day, and missing/zero-volume bulk quotes can be recovered from up to 128 exact-date symbol-history requests. Ambiguous identities, invalid prices, and the 98% verified-coverage requirement remain enforced. The status API reports the saved automatic-update switch and time used by the scheduler.
 
 The prior eight-way full-history backfill saturated SQLite WAL/disk capacity and was recovered using a checkpoint and bounded three-worker/60-session batches; those prior ranges completed with raw captures and saved research preserved. The new v18,914 preparation pass is separate and has not completed. At the last status check, preparation remained incomplete and workspace free disk was about 36 GiB. Seventeen representative context snapshots projected to about 34 GiB alone, before remaining contexts and backups. Keep concurrency bounded and monitor free disk/WAL before extending work; broad preparation may take hours and can fail admission when headroom is insufficient.
 

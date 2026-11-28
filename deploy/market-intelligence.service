@@ -1,0 +1,21 @@
+[Unit]
+Description=Market Intelligence research workspace
+Requires=docker.service
+PartOf=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/joshuamschultz/market-intelligence
+ExecStart=/usr/bin/docker compose up --detach --no-build --wait --wait-timeout 180
+ExecStop=/usr/bin/docker compose stop --timeout 60
+TimeoutStartSec=240
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target docker.service

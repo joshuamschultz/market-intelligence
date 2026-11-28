@@ -187,22 +187,25 @@ export function createDailyTick(service, db, { after: afterSetting = defaultMark
     const nasdaqEnabled = config.MARKET_NASDAQ_SYNC === '1';
     const referenceEnabled = providerEnabled && config.MARKET_REFERENCE_SYNC === '1';
     const precomputeEnabled = config.MARKET_PRECOMPUTE === '1';
+    const captureAhead = config.MARKET_CAPTURE_AHEAD === '1';
     const ordered = precomputeEnabled ? orderedDailyPoint(db) : null;
     if (ordered?.date > finalized) return;
-    const date = ordered ? orderedDailyTarget(ordered, finalized) : finalized;
+    const date = ordered ? orderedDailyTarget({ ...ordered, ready: captureAhead || ordered.ready }, finalized) : finalized;
     const alreadyReady = ordered?.date === date && ordered.ready;
     const receipt = eligible(date);
     const publication = dailyPublication(db, date, receipt?.version);
-    const availability = dailyCaptureAvailability(db, date, clock, after, { ordered: precomputeEnabled });
+    const availability = dailyCaptureAvailability(db, date, clock, after, { ordered: precomputeEnabled || captureAhead });
     const sourcesActive = ['provider-import', 'provider-bootstrap', 'provider-reference', 'nasdaq-refresh'].some((type) => active.get(type));
     // A pin without an adjacent proof cannot be repaired by importing more source facts.
-    const backfillRequired = precomputeEnabled && ordered.date === date && !alreadyReady && hasUnprovedDailyGap(db, ordered);
+    const backfillRequired = precomputeEnabled && !captureAhead && ordered.date === date && !alreadyReady && hasUnprovedDailyGap(db, ordered);
     if (!alreadyReady && !backfillRequired && (precomputeEnabled ? !sourcesActive : !active.get('provider-import'))) {
       if (providerEnabled && availability.due) {
         const captureAttempt = availability.attempts + 1;
         service.enqueue('provider-import', { bulk: true, date, scheduledFor: date, captureAttempt, verifiedOnly: true,
-          skipCaptured: true, force: !!availability.receipt, ...(precomputeEnabled && { orderedDaily: true }) },
-        `daily-capture:${date}:${captureAttempt}`);
+          ...(availability.captureDay && { captureDay: availability.captureDay }),
+          skipCaptured: true, force: !!availability.receipt,
+          ...(captureAhead ? { captureOnly: true } : precomputeEnabled && { orderedDaily: true }) },
+        `daily-capture:${date}:${availability.captureDay ? `${availability.captureDay}:` : ''}${captureAttempt}`);
       } else if ((providerEnabled || precomputeEnabled) && attemptDue('publication', date, stamp)) {
         const recovery = precomputeEnabled ? receipt && !publication && date
           : expectedSessions(shiftDate(date, -5), date).slice(-3).find((session) => {
@@ -212,21 +215,23 @@ export function createDailyTick(service, db, { after: afterSetting = defaultMark
         if (recovery) {
           attempted('publication', date, stamp);
           service.enqueue('provider-import', { bulk: true, date: recovery, verifiedOnly: true, skipCaptured: true, localOnly: true,
-            ...(precomputeEnabled && { orderedDaily: true }) }, `daily-publication:${recovery}:${eligible(recovery).version}`);
+            ...(captureAhead ? { captureOnly: true } : precomputeEnabled && { orderedDaily: true }) }, `daily-publication:${recovery}:${eligible(recovery).version}`);
         }
       }
     }
     const referenceRequired = referenceEnabled && !backfillRequired;
     const nasdaqRequired = nasdaqEnabled && !backfillRequired;
-    if (publication && !alreadyReady && referenceRequired && !completedReference.get(date) && !active.get('provider-reference')
+    if ((publication || captureAhead && availability.receipt) && !alreadyReady && referenceRequired && !completedReference.get(date) && !active.get('provider-reference')
         && attemptDue('reference', date, stamp)) {
       attempted('reference', date, stamp);
-      service.enqueue('provider-reference', { scheduledFor: date, ...(precomputeEnabled && { orderedDaily: true }) });
+      service.enqueue('provider-reference', { scheduledFor: date,
+        ...(captureAhead ? { captureOnly: true } : precomputeEnabled && { orderedDaily: true }) });
     }
-    if (publication && !alreadyReady && nasdaqRequired && !completedNasdaq.get(date, date) && !active.get('nasdaq-refresh')
+    if ((publication || captureAhead && availability.receipt) && !alreadyReady && nasdaqRequired && !completedNasdaq.get(date, date) && !active.get('nasdaq-refresh')
         && attemptDue('nasdaq', date, stamp)) {
       attempted('nasdaq', date, stamp);
-      service.enqueue('nasdaq-refresh', { scheduledFor: date, ...(precomputeEnabled && { orderedDaily: true }) });
+      service.enqueue('nasdaq-refresh', { scheduledFor: date,
+        ...(captureAhead ? { captureOnly: true } : precomputeEnabled && { orderedDaily: true }) });
     }
     const readiness = publication || alreadyReady ? scheduledJournalReadiness(db, {
       date, nasdaqEnabled: nasdaqRequired, referenceEnabled: referenceRequired, precomputeEnabled,
@@ -260,6 +265,11 @@ export function createDailyTick(service, db, { after: afterSetting = defaultMark
         backupAttempt === 1 ? `backup:${date}` : `backup:${date}:${backupAttempt}`);
     }
     if (precomputeEnabled && readiness?.state === 'ready') service.prepareStandard?.({ date, version: readiness.dataVersion });
+    else if (captureAhead && precomputeEnabled && ordered?.date === finalized && availability.receipt
+        && !['provider-import', 'provider-bootstrap', 'provider-reference', 'nasdaq-refresh'].some((type) => active.get(type))
+        && !(providerEnabled && availability.due)) {
+      service.prepareCurrent?.({ date: finalized, version: ordered.dataVersion });
+    }
     else if (precomputeEnabled && !publication && (!providerEnabled || availability.state === 'exhausted') &&
       !['provider-import', 'provider-bootstrap', 'provider-reference', 'nasdaq-refresh'].some((type) => active.get(type))) {
       service.prepareStandard?.({ date });

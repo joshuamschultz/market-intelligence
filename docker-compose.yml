@@ -1,15 +1,24 @@
 services:
   market-intelligence:
     build: .
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+    env_file:
+      - .env
     ports:
       - "127.0.0.1:4173:4173"
     environment:
-      EODHD_API_KEY: "${EODHD_API_KEY:-}"
+      HOST: "0.0.0.0"
+      PORT: "4173"
+      MARKET_DB: /app/data/market.sqlite
+      MARKET_DUCKDB_BIN: /usr/local/bin/duckdb
       MARKET_ACCESS_TOKEN: "${MARKET_ACCESS_TOKEN:?Set MARKET_ACCESS_TOKEN in .env}"
-      MARKET_SYNC: "${MARKET_SYNC:-0}"
-      MARKET_SYNC_AFTER: "${MARKET_SYNC_AFTER:-20:30}"
-      MARKET_REFERENCE_SYNC: "${MARKET_REFERENCE_SYNC:-0}"
     volumes:
-      - market-data:/app/data
-volumes:
-  market-data:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "--input-type=module", "-e", "const r = await fetch('http://127.0.0.1:4173/api/v1/build', {headers:{Authorization:'Bearer '+process.env.MARKET_ACCESS_TOKEN}}); process.exit(r.ok ? 0 : 1)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3

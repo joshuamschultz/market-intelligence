@@ -1,5 +1,6 @@
 import { setTimeout } from 'node:timers/promises';
-import { normalizeSymbol, isoDate, marketDay, today } from './database.mjs';
+import { createHash } from 'node:crypto';
+import { normalizeExchange, normalizeType, normalizeSymbol, isoDate, marketDay, today } from './database.mjs';
 import { expectedSessions, latestFinalizableSession, shiftDate } from './calendar.mjs';
 import { reconcileCurrentCapture } from '../scripts/reconcile-current.mjs';
 import { verifiedCorrectionSymbols } from '../scripts/apply-verified-correction.mjs';
@@ -295,6 +296,48 @@ export async function importProviderData(options, { provider = EodhdProvider(), 
         const indexPrices = received?.filter((row) => row.date === date) || [];
         if (!indexPrices.length && received) warnings.push(`Nasdaq Composite for ${date}: finalized index observation unavailable`);
         prices.push(...indexPrices.map((row) => ({ ...row, symbol: nasdaqComposite.symbol, exchange: nasdaqComposite.exchange })));
+      }
+      if (expectsCurrent(date)) {
+        const preview = reconcileCurrentCapture(db, { catalog, prices, corporateActions, date, capturedAt: catalogDate,
+          identityDate, useCurrentRoster: true, includeOtherListings: true, benchmarks: BENCHMARKS, dryRun: true });
+        if (preview.expected && preview.corePositiveVolume / preview.expected < 0.98) {
+          const valid = (row) => row.date === date && [row.open, row.high, row.low, row.close, row.volume]
+            .every((value) => value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) > 0)
+            && Number(row.low) <= Math.min(Number(row.open), Number(row.close))
+            && Number(row.high) >= Math.max(Number(row.open), Number(row.close));
+          const core = new Map();
+          for (const item of catalog) {
+            if (normalizeType(item.type || item.Type) !== 'common'
+                || !['NYSE', 'NASDAQ'].includes(normalizeExchange(item.exchange || item.Exchange))) continue;
+            const symbol = canonicalSymbol(item.symbol || item.Code);
+            const entries = core.get(symbol) || [];
+            entries.push(item);
+            core.set(symbol, entries);
+          }
+          const recovered = [];
+          const quoted = new Set(prices.filter(valid).map((row) => canonicalSymbol(row.symbol || row.code || row.Code)));
+          let requests = 0;
+          for (const [symbol, entries] of core) {
+            if (entries.length !== 1 || quoted.has(symbol)) continue;
+            if (requests++ >= 128) break;
+            let rows;
+            try { rows = await provider.getDailyPrices({ symbol: entries[0].providerSymbol || `${symbol}.US`, from: date, to: date }); }
+            catch { continue; }
+            const matches = Array.isArray(rows) ? rows.filter((row) => valid(row)
+              && canonicalSymbol(row.symbol || symbol) === symbol
+              && ['US', 'UNKNOWN', normalizeExchange(entries[0].exchange || entries[0].Exchange)]
+                .includes(normalizeExchange(row.exchange || row.exchange_short_name))) : [];
+            if (matches.length !== 1) continue;
+            const replacement = { ...matches[0], symbol, exchange: entries[0].exchange || entries[0].Exchange };
+            for (let offset = prices.length - 1; offset >= 0; offset--) {
+              if (canonicalSymbol(prices[offset].symbol || prices[offset].code || prices[offset].Code) === symbol) prices.splice(offset, 1);
+            }
+            prices.push(replacement);
+            recovered.push(replacement);
+          }
+          if (recovered.length) warnings.push(`Recovered ${recovered.length} missing or zero-volume bulk quotes from dated EODHD symbol history (${Math.min(requests, 128)} requests).`,
+            `Symbol history recovery SHA256 ${createHash('sha256').update(JSON.stringify(recovered)).digest('hex')}`);
+        }
       }
       const result = reconcileCurrentCapture(db, {
         catalog, prices, corporateActions, date, capturedAt: catalogDate, identityDate, useCurrentRoster: expectsCurrent(date),

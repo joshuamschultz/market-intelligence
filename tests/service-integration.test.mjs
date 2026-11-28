@@ -411,7 +411,8 @@ test('a refresh retains an already published session while retrying incomplete o
   let outage = false;
   const provider = {
     getSecurities: async () => securities,
-    async getDailyPrices({ date }) {
+    async getDailyPrices({ date, symbol }) {
+      if (symbol) return [];
       requested.push(date);
       if (outage) throw new Error('Older session unavailable upstream');
       return [{ ...bar('FIRST', date, 100), adjusted_close: 90 }];
