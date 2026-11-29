@@ -24,18 +24,20 @@ const filter = z.strictObject({ field: stock, op: z.enum(['eq', 'ne', 'gt', 'gte
   value: z.union([scalar, z.array(scalar).max(30)]).optional() });
 const sort = z.strictObject({ field: stock, direction: z.enum(['asc', 'desc']) });
 const context = z.strictObject({
+  verification: z.enum(['available', 'verified']).optional().describe('Available (default) uses the latest captured revision and reports verification and coverage gaps. Verified restricts reads to an accepted full-analysis publication.'),
   asOf: date.optional(), dataVersion: version.optional(), calculationVersion: z.string().regex(/^2-[a-f0-9]{12}$/).optional(),
   universe: label.optional(), universeVersion: version.optional(), model: label.optional(), modelVersion: version.optional(),
   basis: z.enum(['known', 'reconstructed']).optional(), benchmark: symbol.optional(),
   classification: label.optional(), reference: z.enum(['as-of', 'latest']).optional(), observedReferenceDate: date.optional(),
-}).optional().describe('Use a verified dataRevision and the effective date to repeat or page a result. Omit to use the latest verified snapshot.');
+}).optional().describe('Repeat dataVersion, asOf and the selected context to page consistently. Omit to use the latest available revision; request verification=verified for the latest verified archive.');
 const range = { from: date.optional(), to: date.optional(), sessions: count(2520).optional() };
 const rows = z.array(z.record(z.string(), z.json()));
 const outputPage = z.object({ offset: z.int(), limit: z.int(), total: z.int(), nextOffset: z.int().nullable() });
 const outputContext = z.object({ date, dataVersion: version, calculationVersion: z.string(),
   basis: z.string(), benchmark: z.string(), classification: z.string(), reference: z.string(),
   universe: z.object({ id: z.string(), version, name: z.string() }), model: z.object({ id: z.string(), version, name: z.string() }),
-  verifiedThrough: date, proofId: z.string(), observedReferenceDate: date, archiveFrom: date,
+  verification: z.enum(['verified', 'unverified']), verifiedThrough: date.nullable(), proofId: z.string().nullable(),
+  observedReferenceDate: date, archiveFrom: date,
 });
 const dataObject = z.record(z.string(), z.json());
 const result = z.object({
@@ -75,7 +77,7 @@ const writeEntry = (name, description, shape) => ({
 });
 
 export const researchTools = [
-  entry('describe_research', 'Discover metric definitions, units, preparation coverage, supported contexts and the latest verified analysis pin.', { context, q: label.optional(), ...page }),
+  entry('describe_research', 'Discover metric definitions, units, latest available data, verification status, preparation coverage and supported contexts.', { context, q: label.optional(), ...page }),
   entry('search_stocks', 'Find dated securities in the prepared universe by ticker, company name, or permanent security ID.', { context, q: label, ...page }),
   entry('search_groups', 'Find sectors, industries, subindustries or themes in the selected prepared classification.', { context, q: label.optional(), level: levels.optional(), ...page }),
   entry('list_workspace_lists', 'List saved watchlists, screens, ChartBooks and market ChartBooks. Private notes and settings are excluded.', { context, kind: lists.optional(), ...page }),
@@ -87,6 +89,7 @@ export const researchTools = [
   entry('read_market_history', 'Read stored market, breadth, health or NYSE Summation Index history with dated coverage and gaps.', {
     context, series: z.enum(['market', 'breadth', 'health', 'nyse-summation']), metrics: z.array(marketMetrics).min(1).max(12).optional(),
     healthModel: label.optional(), cadence: period.optional(), ...range, ...page,
+    coverageMode: z.enum(['verified', 'observed']).optional(),
   }),
   entry('market_timing', 'Read prepared session timing and historical evidence for benchmark trend, pressure, breadth and leadership.', {
     context, sessions: count(1260).optional(), ...page,

@@ -200,10 +200,19 @@ test('prepared stock, market, saved list and analog reads remain pinned and keep
   await assert.rejects(run('read_stock', { security: 'ALFA', fields: ['providerKey'] }), { status: 400 });
   assert.equal(db.prepare('SELECT count(*) AS n FROM jobs').get().n, 0);
   importDataset(db, { provider: 'fixture', prices: [makeBar('ALFA', '2025-04-01', 500)] });
-  const fallback = await run('describe_research', { limit: 1 });
+  const verified = { verification: 'verified' };
+  const fallback = await run('describe_research', { limit: 1, context: verified });
   assert.equal(fallback.context.date, anchor);
   assert.equal(fallback.context.dataVersion, version);
-  await assert.rejects(run('read_stock', { security: 'ALFA', context: { asOf: '2025-04-01' } }), { status: 400 });
+  assert.equal(fallback.context.verification, 'verified');
+  await assert.rejects(run('read_stock', { security: 'ALFA', context: { ...verified, asOf: '2025-04-01' } }), { status: 400 });
+  const available = await run('describe_research', { limit: 1 });
+  assert.equal(available.context.date, '2025-04-01');
+  assert.equal(available.context.verification, 'unverified');
+  assert.equal(available.context.verifiedThrough, null);
+  assert.equal(available.context.proofId, null);
+  assert.equal(available.state, 'partial');
+  assert.equal(available.coverage.verification.lastVerifiedDate, anchor);
 });
 
 test('a verified pin without the requested prepared recipe is reported without writes or cold calculations', async (t) => {

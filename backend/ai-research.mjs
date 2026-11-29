@@ -17,6 +17,7 @@ import { readRankArchive } from './rank-archive.mjs';
 import { DEFAULT_HEALTH_MODEL, findHistoricalAnalogs, runEventStudy } from './research.mjs';
 import { createResearchNotes } from './research-notes.mjs';
 import { screenStocks } from './screener.mjs';
+import { researchCoverage } from './service.mjs';
 import { readPreparedSummation } from './summation.mjs';
 import { decodeStoredJson } from './storage-codec.mjs';
 import { stockColumns, stockFields } from './ai-tools.mjs';
@@ -45,13 +46,23 @@ function pageRows(items, input) {
 
 function response(config, source, { state = 'ready', coverage = {}, data, items, input = {} } = {}) {
   const { pin } = config ?? {};
+  const verified = pin?.state === 'ready';
+  const warnings = [...(coverage.warnings ?? [])];
+  if (pin && !verified) warnings.push('Full-analysis verification is incomplete. Results use available prepared observations; report coverage gaps and do not describe them as a verified full-market dataset.');
+  if (pin?.sourceCoverage?.ratio != null && pin.sourceCoverage.ratio < 0.98) warnings.push('The source capture is below the 98% eligible positive-volume coverage requirement.');
   return {
-    state, source, context: config ? { date: config.date, dataVersion: config.dataVersion, calculationVersion: CALCULATION_VERSION,
+    state: state === 'ready' && (pin && !verified || coverage.state === 'partial') ? 'partial' : state,
+    source, context: config ? { date: config.date, dataVersion: config.dataVersion, calculationVersion: CALCULATION_VERSION,
       benchmark: config.benchmark, basis: config.basis, classification: config.classification, reference: config.referenceMode,
       universe: pick(config.universe, ['id', 'version', 'name']), model: pick(config.model, ['id', 'version', 'name']),
-      verifiedThrough: pin.date, observedReferenceDate: config.referenceMode === 'as-of' ? config.date : config.observedReferenceDate,
-      archiveFrom: pin.dateFrom, proofId: pin.receiptId ?? pin.publicationId } : null,
-    coverage, ...(data && { data }), ...(items && pageRows(items, input)),
+      verification: verified ? 'verified' : 'unverified', verifiedThrough: verified ? pin.date : null,
+      observedReferenceDate: config.referenceMode === 'as-of' ? config.date : config.observedReferenceDate,
+      archiveFrom: pin.dateFrom, proofId: verified ? pin.receiptId ?? pin.publicationId : null } : null,
+    coverage: { ...coverage, ...(pin && { verification: { state: pin.state, reason: pin.reason ?? null,
+      lastVerifiedDate: verified ? pin.date : pin.lastVerified?.date ?? null,
+      lastVerifiedDataVersion: verified ? pin.dataVersion : pin.lastVerified?.dataVersion ?? null },
+      ...(pin.sourceCoverage && { sourceCapture: pin.sourceCoverage }), ...(warnings.length && { warnings }) }) },
+    ...(data && { data }), ...(items && pageRows(items, input)),
   };
 }
 
@@ -85,6 +96,23 @@ function readyPin(db, requestedVersion) {
   throw researchError('No verified analysis publication is available for the requested revision and workspace scope.', 503);
 }
 
+function availablePin(db, engine, requestedVersion) {
+  const current = dataVersion(db);
+  const version = requestedVersion ?? current;
+  if (version > current) throw researchError('Data version is outside the warehouse range.');
+  const source = engine.context({ dataVersion: version });
+  if (!source.latestDate || !source.earliestDate) throw researchError('No captured market data is available.', 503);
+  const active = readAnalysisReadiness(db, { date: source.latestDate, dataVersion: version, calculationVersion: CALCULATION_VERSION });
+  let lastVerified = null;
+  try { lastVerified = readyPin(db); } catch (error) { if (error.status !== 503) throw error; }
+  const receipt = db.prepare(`SELECT date,version,expected,eligible_received AS eligibleReceived
+    FROM session_imports WHERE date=? AND version<=? AND scope='full' ORDER BY version DESC LIMIT 1`).get(source.latestDate, version);
+  const sourceCoverage = receipt ? { ...receipt,
+    ratio: receipt.expected > 0 && receipt.eligibleReceived != null ? receipt.eligibleReceived / receipt.expected : null } : null;
+  return { ...active, dateFrom: active.dateFrom ?? source.earliestDate,
+    sessions: active.sessions ?? expectedSessions(source.earliestDate, source.latestDate).length, lastVerified, sourceCoverage };
+}
+
 function defaults(db, pin) {
   const classifications = db.prepare('SELECT DISTINCT system FROM classifications WHERE industry IS NOT NULL AND version<=?')
     .all(pin.dataVersion).map(({ system }) => system);
@@ -107,10 +135,10 @@ function resolvePoint(db, engine, input = {}) {
   if (input.calculationVersion && input.calculationVersion !== CALCULATION_VERSION) {
     throw researchError('Requested calculation version is unavailable.', 409);
   }
-  const pin = readyPin(db, input.dataVersion);
+  const pin = input.verification === 'verified' ? readyPin(db, input.dataVersion) : availablePin(db, engine, input.dataVersion);
   const date = input.asOf ?? pin.date;
   if (!isMarketSession(date) || date < pin.dateFrom || date > pin.date) {
-    throw researchError('Choose an exchange session within the verified archive coverage.');
+    throw researchError('Choose an exchange session within the selected data coverage.');
   }
   const base = defaults(db, pin);
   if (input.classification && !base.classifications.includes(input.classification)) throw researchError('Unknown classification for the selected revision.');
@@ -169,14 +197,14 @@ function storedHistory(db, engine, config, dates, keys = []) {
   return dates.flatMap((date) => selected.has(date) ? [selected.get(date)] : []);
 }
 
-function healthRows(db, engine, config, dates, healthModel) {
+function healthRows(db, engine, config, dates, healthModel, coverageMode = 'verified') {
   if (!dates.length || !hasTable(db, 'prepared_health')) return [];
   const custom = healthModel && healthModel !== 'default' ? getWorkspace(db, 'health-model', healthModel) : null;
   if (healthModel && healthModel !== 'default' && !custom) throw researchError('Saved health model not found', 404);
   const model = custom ? { ...custom.definition, id: custom.id, name: custom.name, version: custom.version } : DEFAULT_HEALTH_MODEL;
   return referenceArchiveScopes(config, dates).flatMap(({ config: context, dates: scopeDates }) => {
     const recipe = createHash('sha256').update(JSON.stringify([engine.definitionKey(context), context.universe.id,
-      context.universe.version, context.model.id, context.model.version, model, { coverageMode: 'verified' }])).digest('hex');
+      context.universe.version, context.model.id, context.model.version, model, researchCoverage({ coverageMode })])).digest('hex');
     const versions = db.prepare('SELECT DISTINCT data_version FROM prepared_health WHERE recipe=? AND calculation_version=? AND data_version<=?')
       .all(recipe, CALCULATION_VERSION, context.dataVersion).map(({ data_version }) => data_version);
     const lineage = reusableArchiveVersions(db, context, versions);
@@ -263,8 +291,9 @@ function marketHistory(db, engine, config, input) {
   const dates = historyDates({ ...point, pin: config.pin }, input);
   if (!dates.length) return response(config, 'prepared market archives', { state: 'empty', input, items: [] });
   if (series === 'health') {
-    return response(config, 'prepared market health archive', { ...withGaps(dates, healthRows(db, engine, point, dates, input.healthModel)),
-      input, data: { healthModel: input.healthModel ?? 'default', coverageMode: 'verified' } });
+    const coverageMode = input.coverageMode ?? (config.pin.state === 'ready' ? 'verified' : 'observed');
+    return response(config, 'prepared market health archive', { ...withGaps(dates, healthRows(db, engine, point, dates, input.healthModel, coverageMode)),
+      input, data: { healthModel: input.healthModel ?? 'default', ...researchCoverage({ coverageMode }) } });
   }
   if (series === 'nyse-summation') {
     const nyse = readPreparedSummation(db, point, { from: dates[0], to: dates.at(-1), limit: 2520 });
@@ -419,6 +448,7 @@ function studyDates(config, start) {
   if (start && start > config.date) throw researchError('Study start exceeds the analysis pin.');
   const first = start && start > config.pin.dateFrom ? start : config.pin.dateFrom;
   const sessions = expectedSessions(first, config.date);
+  if (!start && sessions.length > 2520) return sessions.slice(-1260);
   if (sessions.length > 2520) throw researchError('Study ranges are limited to 2,520 exchange sessions. Choose a later start date.');
   return sessions;
 }
@@ -644,7 +674,9 @@ export function createResearchEngine(db, { now = () => new Date(), workspaceWrit
     ];
     return response(point, 'research data dictionary', {
       state: point ? 'ready' : 'no_verified_analysis', items: definitions.filter(({ key, label, definition }) => noteText(input.q, key, label, definition)), input,
-      coverage: point ? { firstVerifiedSession: point.pin.dateFrom, lastVerifiedSession: point.pin.date, sessions: point.pin.sessions } : {},
+      coverage: point ? { ...(point.pin.state === 'ready'
+        ? { firstVerifiedSession: point.pin.dateFrom, lastVerifiedSession: point.pin.date }
+        : { firstAvailableSession: point.pin.dateFrom, lastAvailableSession: point.pin.date }), sessions: point.pin.sessions } : {},
       data: { universes: summaries([...UNIVERSES, ...listWorkspace(db, 'universe')]),
         rankingModels: summaries([...BUILTIN_MODELS, ...listWorkspace(db, 'ranking-model')]),
         classifications: point ? defaults(db, point.pin).classifications : [], lists: listKinds,

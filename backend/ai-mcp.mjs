@@ -12,7 +12,7 @@ const message = (error) => error.status >= 400 && error.status < 500 || error.st
 
 export function createResearchMcpServer(research, principal, reauthenticate = () => principal) {
   const server = new McpServer(serverInfo, { capabilities: { tools: {} },
-    instructions: 'Use the verified analysis pin in each result. Repeat its date and revision for subsequent queries. Respect coverage gaps and distinguish historical statistics from forecasts.' });
+    instructions: 'Use the analysis context in each result. Repeat its date and dataVersion for subsequent queries. Available data can be queried before full verification; report context.verification and coverage warnings, and never describe unverified data as fully verified. Use context.verification=verified when a verified archive is required. Respect coverage gaps and distinguish historical statistics from forecasts.' });
   for (const tool of availableTools(principal)) {
     server.registerTool(tool.name, {
       description: tool.description, inputSchema: tool.input, outputSchema: tool.output, annotations: tool.annotations,

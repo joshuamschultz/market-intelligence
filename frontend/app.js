@@ -310,7 +310,7 @@ function initialAnalysisStatus(status) {
 
 const importLabels = { 'provider-import': 'Importing prices', 'provider-bootstrap': 'Loading market history', 'provider-reference': 'Loading reference data' };
 const calculationJobs = new Set(['prepare-context', 'prepare-stock-details', 'prepare-range', 'prepare-range-history', 'prepare-risk-history',
-  'materialize', 'rank-materialize', 'workspace-precompute', 'production-precompute', 'health-precompute', 'optimized-five-year']);
+  'materialize', 'rank-materialize', 'workspace-precompute', 'production-precompute', 'health-precompute', 'optimized-five-year', 'prepare-market-review']);
 const setIfChanged = (element, text) => { if (element.textContent !== text) element.textContent = text; };
 
 function analysisReadinessLabel(status) {
@@ -323,6 +323,12 @@ function analysisReadinessLabel(status) {
   if (activeImport || activeAnalysisJob || status.bootstrap?.active || status.captureSchedule?.state === 'capturing' ||
       preparation?.current || preparation?.stockDetails?.current || work.some((group) => group.queued > 0 || group.running > 0) ||
       currentGeneration && proof.state === 'preparing') return 'Analysis preparing';
+
+  const available = status.latestAvailableAnalysis;
+  if (available?.state === 'complete' && available.date === status.latestDate &&
+      Number(available.dataVersion) === Number(status.dataVersion) && available.verification !== 'verified') {
+    return 'Current analysis available · verification incomplete';
+  }
 
   // The daily publication and the registered job totals do not certify the full archive.
   const incomplete = work.some((group) => group.failed > 0 || group.superseded > 0 || group.cancelled > 0 ||

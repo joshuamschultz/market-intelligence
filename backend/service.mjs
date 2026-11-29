@@ -31,7 +31,7 @@ import { createPreparedDetailWriter, detailRiskWindows, prepareDetailsBatch, rea
 import { independentPreparedQueryScreens, isPreparedQueryScreen } from './prepared-query-screen.mjs';
 import { tickerChart } from './ticker-chart.mjs';
 import { hasPreparedSnapshot, preparedSnapshotDates, readPreparedSnapshot } from './prepared-snapshots.mjs';
-import { batchPreparationSpecs, enqueuePreparation, preparationInput, preparationSpecs, preparationStatus, preparationSuperseded, preparationType, readPreparedRanks,
+import { batchPreparationSpecs, enqueuePreparation, preparationInput, preparationRecipe, preparationSpecs, preparationStatus, preparationSuperseded, preparationType, readPreparedRanks,
   recentPreparationSessions, registerPreparation, registeredPreparations, requirePreparationSpace, runPreparation } from './preparation.mjs';
 import { applyPreparedRangeMetrics, prepareRangeMetrics, rangeWindowsForScreen, readPreparedRangeMetrics } from './range-metrics.mjs';
 import { BENCHMARKS, EodhdProvider, importProviderData, importProviderReference, providerDates, providerOptions } from './provider.mjs';
@@ -799,7 +799,8 @@ const rangeType = 'prepare-range';
 const rangeHistoryType = 'prepare-range-history';
 const detailType = 'prepare-stock-details';
 const riskHistoryType = 'prepare-risk-history';
-const versionedPreparationTypes = [preparationType, rangeType, rangeHistoryType, detailType, riskHistoryType];
+const marketReviewType = 'prepare-market-review';
+const versionedPreparationTypes = [preparationType, rangeType, rangeHistoryType, detailType, riskHistoryType, marketReviewType];
 
 function scheduledProductionVersion(jobType, spec) {
   if (jobType !== 'production-precompute') return null;
@@ -1117,6 +1118,11 @@ function localStatus(db, requirePrecompute = process.env.MARKET_PRECOMPUTE === '
   const verified = backup && JSON.parse(backup.result);
   const analysisReadiness = readAnalysisReadiness(db, { date: status.latestDate, dataVersion: status.dataVersion, calculationVersion: CALCULATION_VERSION });
   const analysis = latestAnalysis(db, status.dataVersion, { requirePrecompute, readiness: analysisReadiness });
+  const available = db.prepare(`SELECT id,result,updated_at FROM jobs WHERE type=? AND status='complete'
+    AND json_extract(payload,'$.context.date')=? AND json_extract(payload,'$.context.dataVersion')=?
+    AND json_extract(payload,'$.calculationVersion')=? AND json_extract(payload,'$.scopeHash')=?
+    ORDER BY rowid DESC LIMIT 1`).get(marketReviewType, status.latestDate, status.dataVersion, CALCULATION_VERSION, analysisWorkspaceScopeHash(db));
+  const latestAvailableAnalysis = available ? { ...JSON.parse(available.result), jobId: available.id, preparedAt: available.updated_at } : null;
   if (requirePrecompute && analysisReadiness.reason === 'no_matching_verified_publication' && proofSkipsSession(analysis, status.latestDate)) {
     analysisReadiness.reason = 'verified_baseline_required';
   }
@@ -1127,7 +1133,7 @@ function localStatus(db, requirePrecompute = process.env.MARKET_PRECOMPUTE === '
   const current = preparation.phases.current;
   const currentReadiness = analysis?.date === status.latestDate && analysis?.dataVersion === status.dataVersion ? 'ready'
     : analysis ? 'prior-revision' : analysisReadiness.state === 'preparing' || current.running || current.queued ? 'pending' : 'unavailable';
-  return { ...status, bootstrap: bootstrapProgress(db), latestAnalysis: analysis,
+  return { ...status, bootstrap: bootstrapProgress(db), latestAnalysis: analysis, latestAvailableAnalysis,
     analysisReadiness,
     currentReadiness: { state: currentReadiness, date: analysis?.date ?? null, dataVersion: analysis?.dataVersion ?? null },
     lastVerifiedBackup: backup ? { jobId: backup.id, completedAt: verified.completedAt ?? backup.updated_at,
@@ -1700,7 +1706,7 @@ function thinHistory(db, engine, config, options = {}, enqueue = null, preparedO
   return { rows, materialization };
 }
 
-function researchCoverage(input = {}) {
+export function researchCoverage(input = {}) {
   if (input.coverageMode != null && !['verified', 'observed'].includes(input.coverageMode)) throw asError('Choose verified or observed coverage');
   if (input.coverageMode !== 'observed') return { coverageMode: 'verified' };
   const numeric = (value, fallback) => value == null ? fallback
@@ -2025,7 +2031,8 @@ export async function performJob(db, type, payload, { provider = EodhdProvider()
     }
     const hasPublication = published.length > 0 || alreadyPublished.length > 0;
     if (!hasPublication && sourceError) throw sourceError;
-    const partialScheduled = Number.isInteger(payload.captureAttempt) && stillPending.length > 0 && !!rawBulkReceipt(db, dates.at(-1));
+    const partialScheduled = (payload.captureOnly === true || Number.isInteger(payload.captureAttempt))
+      && stillPending.length > 0 && !!rawBulkReceipt(db, dates.at(-1));
     if (payload.verifiedOnly && !hasPublication && stillPending.length && !partialScheduled) {
       throw new Error('Finalized price response was too incomplete to publish analytics');
     }
@@ -2132,6 +2139,24 @@ export async function performJob(db, type, payload, { provider = EodhdProvider()
       benchmarks: payload.benchmarks, progress, bucketSize: 64 });
     return { ...result, completedSessions: result.processedSecurities, totalSessions: result.totalSecurities,
       ...(result.done ? {} : { continuation: {} }) };
+  }
+  if (type === marketReviewType) {
+    const config = engine.context(payload.context);
+    if (config.dataVersion !== dataVersion(db) || payload.scopeHash !== analysisWorkspaceScopeHash(db)) {
+      throw new Error('The source revision or calculation scope changed before the available-analysis review.');
+    }
+    if (!payload.dependencies?.length || payload.dependencies.some((id) => jobById(db, id)?.status !== 'complete')) {
+      throw new Error('Finish current and recent calculations, stock details and ranges before the session review.');
+    }
+    const sessionReview = prepareDailyMarketTiming(db, engine, config);
+    const source = db.prepare(`SELECT date,version,expected,eligible_received AS eligibleReceived
+      FROM session_imports WHERE date=? AND version<=? AND scope='full' ORDER BY version DESC LIMIT 1`).get(config.date, config.dataVersion);
+    const verification = readAnalysisReadiness(db, { date: config.date, dataVersion: config.dataVersion, calculationVersion: CALCULATION_VERSION });
+    return { state: sessionReview.verified ? 'complete' : 'partial', date: config.date, dataVersion: config.dataVersion,
+      calculationVersion: CALCULATION_VERSION, scopeHash: payload.scopeHash, completedJobs: payload.dependencies.length,
+      verification: verification.state === 'ready' ? 'verified' : 'unverified', verificationReason: verification.reason ?? null,
+      sourceCoverage: source ? { ...source, ratio: source.expected > 0 && source.eligibleReceived != null
+        ? source.eligibleReceived / source.expected : null } : null, sessionReview };
   }
   if (type === 'production-precompute') {
     const config = engine.context({ ...workspaceDefaults(db), ...payload.context });
@@ -2380,12 +2405,37 @@ export function createService({ db, provider, journalClient, workers = true, pre
       && spec.context.date === date && spec.context.dataVersion === version);
     const calculations = batchPreparationSpecs(engine, specs);
     const details = detailSpec(engine, basePoint, { followLatest: true });
-    const windows = [...new Set(rangeInputs.flatMap((input) => input.rangeWindows || []))].sort((a,b) => a-b);
+    const windows = [...new Set(rangeInputs.flatMap((input) => input.rangeWindows || []))].sort((a, b) => a - b);
     const ranges = [];
-    for (let index=0; index<windows.length; index+=16) {
-      ranges.push({ ...rangeSpec(engine, basePoint, windows.slice(index,index+16)), followLatest: true, calculationVersion: CALCULATION_VERSION });
+    for (let index = 0; index < windows.length; index += 16) {
+      ranges.push({ ...rangeSpec(engine, basePoint, windows.slice(index, index + 16)), followLatest: true, calculationVersion: CALCULATION_VERSION });
     }
-    const result = enqueuePreparation(db, [details, ...ranges, ...calculations], { supersedeBefore: version });
+    const specsToQueue = [details, ...ranges, ...calculations];
+    const result = enqueuePreparation(db, specsToQueue, { supersedeBefore: version });
+    // Retry failed derived work with a durable three-attempt limit and five-minute
+    // spacing. Partial source capture must not strand an otherwise usable view.
+    const mayRetry = (job) => job?.status === 'failed' &&
+      Date.now() - Date.parse(job.updated_at) >= 5 * 60_000 &&
+      db.prepare(`SELECT count(*) AS total FROM jobs WHERE type=? AND json_extract(payload,'$.jobKey')=?`)
+        .get(job.type, job.payload.jobKey).total < 3;
+    const retries = result.jobs.filter(mayRetry)
+      .map((job) => specsToQueue.find((spec) => spec.jobKey === job.payload.jobKey));
+    if (retries.length) {
+      const retried = enqueuePreparation(db, retries, { retry: true });
+      result.queued += retried.queued;
+      result.jobs = result.jobs.map((job) => retried.jobs.find((next) => next.payload.jobKey === job.payload.jobKey) ?? job);
+    }
+    if (result.jobs.length && result.jobs.every((job) => job.status === 'complete')) {
+      const scopeHash = analysisWorkspaceScopeHash(db);
+      const spec = { type: marketReviewType, context: preparationInput(basePoint),
+        dependencies: result.jobs.map(({ id }) => id), scopeHash, followLatest: true, calculationVersion: CALCULATION_VERSION,
+        jobKey: `${marketReviewType}:${CALCULATION_VERSION}:${date}:${version}:${scopeHash}` };
+      const prior = db.prepare(`SELECT id FROM jobs WHERE type=? AND json_extract(payload,'$.jobKey')=? ORDER BY rowid DESC LIMIT 1`)
+        .get(marketReviewType, spec.jobKey);
+      const review = enqueuePreparation(db, [spec], { retry: prior ? mayRetry(jobById(db, prior.id)) : false });
+      result.jobs.push(...review.jobs);
+      result.queued += review.queued;
+    }
     if (result.queued) schedulePump();
     return result;
   }
@@ -2604,7 +2654,18 @@ export function createService({ db, provider, journalClient, workers = true, pre
         if (item === 'preparation' && method === 'POST') {
           const context = body.context && Object.keys(body.context).length ? body.context : null;
           const rangeWindows = context ? rangeWindowsForScreen({ context }) : [];
-          if (context && body.register !== false) registerPreparation(db, asContext(context), { followLatest: context.followLatest === true, rangeWindows });
+          if (context && body.register !== false) {
+            const config = asContext(context);
+            const scopes = preparationWorkspaceScopes(db, engine, { date: config.date, version: config.dataVersion, pinnedDefaults: true });
+            const recipe = preparationRecipe(engine, config);
+            const covered = preparationSpecs(db, engine, scopes.base, { custom: scopes.custom })
+              .some((spec) => spec.primary === recipe);
+            // Preparing an existing view adds no calculation requirement. A new
+            // registry ID would nevertheless invalidate every published proof.
+            if (!covered || rangeWindows.some((window) => ![20, 252].includes(window))) {
+              registerPreparation(db, config, { followLatest: context.followLatest === true, rangeWindows });
+            }
+          }
           return response(prepareStandard({ ...(context ? { requested: { ...context, rangeWindows }, version: context.dataVersion } : {}),
             retry: body.retry === true || !!context }), 202);
         }

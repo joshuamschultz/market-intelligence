@@ -2,6 +2,8 @@
 
 The source includes a research API/MCP surface and a Settings → AI connections page for managing scoped tokens. Most tools read prepared data; the optional `research:workspace:create` permission exposes only watchlist and saved-screen creation. Provider accounts and client connectivity are configured separately; verify the connection in your client. Automated tests do not make live external-model calls. Use `/api/v1/build` to confirm that the active immutable release includes these tools before following connection steps. Market Journal generation is a separate, optional feature.
 
+Research reads default to the latest available revision, even when the full-analysis publication or source coverage is incomplete. Inspect the returned date, dataVersion, verification flag and coverage warnings. Incomplete verification does not block prepared screens, stock lookups or available market analysis. Missing products still return an explicit preparation gap. To require the older fully verified archive, set `context.verification: "verified"`; otherwise retain the latest result's date and dataVersion in subsequent calls.
+
 ## One research surface, two transports
 
 The implementation exposes one bounded tool catalog to JSON API clients and MCP clients. Confirm the active build before relying on these routes:
