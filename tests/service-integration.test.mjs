@@ -410,12 +410,13 @@ test('a refresh retains an already published session while retrying incomplete o
   const requested = [];
   let outage = false;
   const provider = {
-    getSecurities: async () => securities,
+    // SECOND trades but its catalog identity is ambiguous, so the older session stays a traded-name gap.
+    getSecurities: async () => [...securities, { ...securities[1], name: 'SECOND Other Issuer' }],
     async getDailyPrices({ date, symbol }) {
       if (symbol) return [];
       requested.push(date);
       if (outage) throw new Error('Older session unavailable upstream');
-      return [{ ...bar('FIRST', date, 100), adjusted_close: 90 }];
+      return [{ ...bar('FIRST', date, 100), adjusted_close: 90 }, bar('SECOND', date, 100)];
     },
   };
   const { dispatch } = createService({ db, provider, workers: false });
@@ -455,7 +456,7 @@ test('scheduled capture does not refetch already received partial sessions', asy
   const securities = ['FIRST','SECOND'].map((symbol) => asset(symbol, '2020-01-02'));
   for (const [index, day] of days.entries()) {
     const receipt = importDataset(db, { provider: 'eodhd', dataset: 'bulk-eod', scope: 'full', expected: 2,
-      expectedRoster: securities.map(({symbol}) => ({symbol})), securities,
+      expectedRoster: securities.map(({symbol}) => ({symbol, traded: true})), securities,
       prices: securities.slice(0, index ? 2 : 1).map(({symbol}) => bar(symbol, day, 100)) });
     if (index) recordDailyPublication(db, { date: day, rawVersion: receipt.version, dataRevision: receipt.version, models: [] });
   }
@@ -482,7 +483,7 @@ test('daily capture uses 16:30 New York time and only retries the latest partial
   const dates = ['2024-03-08', '2024-03-11'];
   const securities = ['FIRST', 'SECOND'].map((symbol) => asset(symbol, '2020-01-02'));
   const seed = (date, complete) => importDataset(db, { provider: 'eodhd', dataset: 'bulk-eod', scope: 'full', expected: 2,
-    expectedRoster: securities.map(({ symbol }) => ({ symbol })), securities,
+    expectedRoster: securities.map(({ symbol }) => ({ symbol, traded: true })), securities,
     prices: securities.slice(0, complete ? 2 : 1).map(({ symbol }) => bar(symbol, date, 100)) });
   const prior = seed('2024-03-07', true);
   recordDailyPublication(db, { date: '2024-03-07', rawVersion: prior.version, dataRevision: prior.version, models: [] });

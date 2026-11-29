@@ -344,7 +344,7 @@ export async function importProviderData(options, { provider = EodhdProvider(), 
         includeOtherListings: true, benchmarks: [...BENCHMARKS, nasdaqComposite.symbol], warnings,
       });
       ingested += result.duplicate ? 0 : result.imported;
-      captures.push({ date, expected: result.expected, received: result.received, eligibleReceived: result.eligibleReceived,
+      captures.push({ date, expected: result.expected, traded: result.traded ?? null, received: result.received, eligibleReceived: result.eligibleReceived,
         benchmarks: result.benchmarksReceived?.filter((symbol) => symbol !== nasdaqComposite.symbol),
         indexReceived: !!result.benchmarksReceived?.includes(nasdaqComposite.symbol), actions: result.corporateActions, identityExclusions: result.reasons });
       loadedDates.push(date);

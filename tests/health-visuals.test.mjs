@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { renderHealthAvailability, renderHealthComponents } from '../frontend/health-visuals.js';
 
 test('unavailable verified health exposes provider and weighted input gates at decision precision', () => {
-  const coverage = { state: 'partial', ready: false, received: 5_151, traded: 5_162, expected: 5_258,
+  const coverage = { state: 'partial', ready: false, received: 5_151, traded: 5_162, expected: 5_400, reported: 5_258,
     ratio: 5_151 / 5_258, completenessThreshold: .98 };
   const coveragePart = (id, observed) => ({ id, value: 42, score: null, weight: .15, reason: 'insufficient_comparable_coverage',
     adequacy: { observed, expected: 5_162, ratio: observed / 5_162, threshold: .98, sufficient: false } });
@@ -17,7 +17,7 @@ test('unavailable verified health exposes provider and weighted input gates at d
   const gate = window.document.querySelector('#health-availability');
   const visible = gate.querySelector('ul').textContent;
   assert.match(gate.querySelector('p').textContent, /score for every positively weighted component/);
-  assert.match(visible, /Provider source coverage · 5,151 of 5,258 expected securities \(97\.965%\), below the 98% minimum/);
+  assert.match(visible, /Provider source coverage · 5,151 of 5,258 traded securities \(97\.965%\), below the 98% minimum/);
   assert.match(visible, /Long-term breadth · 4,124 of 5,162 comparable securities \(79\.892%\), below the 98% minimum/);
   assert.match(visible, /New highs versus new lows · 4,053 of 5,162 comparable securities \(78\.516%\)/);
   assert.match(visible, /Four-week relative strength comparison unavailable with the Nasdaq directory/);

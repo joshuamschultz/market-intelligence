@@ -4,7 +4,7 @@ import { referenceArchiveScopes, reusableArchiveVersions, usableArchiveRow } fro
 import { BREADTH_METRICS, breadthMetric } from './breadth.mjs';
 import { expectedSessions, isMarketSession, shiftDate, weekEnd } from './calendar.mjs';
 import { createChartBook } from './chartbook.mjs';
-import { CALCULATION_VERSION, dataVersion, getWorkspace, isoDate, listWorkspace, marketDay } from './database.mjs';
+import { CALCULATION_VERSION, COVERAGE_THRESHOLD, dataVersion, getWorkspace, isoDate, latestSessionCoverage, listWorkspace, marketDay, TRADED_PLAUSIBILITY } from './database.mjs';
 import { createEngine, UNIVERSES } from './engine.mjs';
 import { attachGroupMembershipVelocity, groupMembershipBasis, isCurrentGroupMembership } from './group-velocity.mjs';
 import { readMaterializedHistory } from './materialization.mjs';
@@ -66,12 +66,26 @@ function pageRows(items, input) {
     rows: items.slice(offset, offset + limit) };
 }
 
+const wholePercent = (value) => `${Math.round(value * 100)}%`;
+export function sourceCaptureWarnings(capture) {
+  if (!capture) return [];
+  const warnings = [];
+  const base = capture.traded != null ? 'traded names' : 'catalog names (traded counts unavailable for this capture)';
+  if (capture.ratio != null && capture.ratio < (capture.threshold ?? COVERAGE_THRESHOLD)) {
+    warnings.push(`The source capture holds ${capture.received} of ${capture.base} ${base}, below the ${wholePercent(capture.threshold ?? COVERAGE_THRESHOLD)} coverage requirement.`);
+  }
+  if (capture.plausible === false) {
+    warnings.push(`The provider reported ${capture.traded} traded names, under ${wholePercent(TRADED_PLAUSIBILITY)} of the recent median ${capture.typicalTraded}; the response may be incomplete.`);
+  }
+  return warnings;
+}
+
 function response(config, source, { state = 'ready', coverage = {}, data, items, input = {} } = {}) {
   const { pin } = config ?? {};
   const verified = pin?.state === 'ready';
   const warnings = [...(coverage.warnings ?? [])];
   if (pin && !verified) warnings.push('Full-analysis verification is incomplete. Results use available prepared observations; report coverage gaps and do not describe them as a verified full-market dataset.');
-  if (pin?.sourceCoverage?.ratio != null && pin.sourceCoverage.ratio < 0.98) warnings.push('The source capture is below the 98% eligible positive-volume coverage requirement.');
+  warnings.push(...sourceCaptureWarnings(pin?.sourceCoverage));
   return {
     state: state === 'ready' && (pin && !verified || coverage.state === 'partial') ? 'partial' : state,
     source, context: config ? { date: config.date, dataVersion: config.dataVersion, calculationVersion: CALCULATION_VERSION,
@@ -127,10 +141,7 @@ function availablePin(db, engine, requestedVersion) {
   const active = readAnalysisReadiness(db, { date: source.latestDate, dataVersion: version, calculationVersion: CALCULATION_VERSION });
   let lastVerified = null;
   try { lastVerified = readyPin(db); } catch (error) { if (error.status !== 503) throw error; }
-  const receipt = db.prepare(`SELECT date,version,expected,eligible_received AS eligibleReceived
-    FROM session_imports WHERE date=? AND version<=? AND scope='full' ORDER BY version DESC LIMIT 1`).get(source.latestDate, version);
-  const sourceCoverage = receipt ? { ...receipt,
-    ratio: receipt.expected > 0 && receipt.eligibleReceived != null ? receipt.eligibleReceived / receipt.expected : null } : null;
+  const sourceCoverage = latestSessionCoverage(db, source.latestDate, version);
   return { ...active, dateFrom: active.dateFrom ?? source.earliestDate,
     sessions: active.sessions ?? expectedSessions(source.earliestDate, source.latestDate).length, lastVerified, sourceCoverage };
 }

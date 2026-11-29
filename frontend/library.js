@@ -551,8 +551,9 @@ function universeCoverage(coverage = {}) {
   return `<section class="panel panel-body" id="quality-universe-coverage">
     ${panelHead('Universe coverage', 'Provider capture and the selected universe have separate counts.')}
     <div class="split-grid">
-      ${facts([['Source expected',count(coverage.sourceExpected)],['Source received',count(coverage.sourceReceived)],
-        ['Universe expected',count(coverage.expected)],['Universe received',count(coverage.received)]],'Provider and universe counts')}
+      ${facts([['Source catalog',count(coverage.sourceExpected)],['Source received',count(coverage.sourceReceived)],
+        ['Source traded',count(coverage.sourceReported)],['Universe catalog',count(coverage.expected)],['Universe traded',count(coverage.reported)],
+        ['Universe received',count(coverage.received)],['Catalog names that did not trade',count(coverage.notTraded)]],'Provider and universe counts')}
       ${facts([['Identified subtype exclusions',count(subtype?.excluded)],['Excluded from expected roster',count(exact ? subtype.excludedExpected : null)],
         ['Excluded from received capture',count(exact ? subtype.excludedReceived : null)],
         ['Unverified provider common',count(subtype?.unverifiedProviderCommon)]],'Security subtype counts')}
@@ -602,7 +603,7 @@ async function renderSettings(env) {
           ['Expected sessions in stored range',count(data.expectedSessionCount)],['Missing trading dates',count(data.missingDateCount)],
           ['Unresolved identifiers',count(data.unresolvedIdentifiers)],['Invalid source rows',count(data.invalidRows)],
           ['Latest finalized session',dateLabel(data.lastFinalizableSession)],['Selected session coverage',data.stale?'Stale':data.coverage?.state || 'Unknown'],
-          ['Latest bulk capture',coverage ? `${dateLabel(coverage.date)} · ${count(coverage.eligibleReceived)} / ${count(coverage.expected)} eligible` : 'Unavailable'],
+          ['Latest bulk capture',coverage ? `${dateLabel(coverage.date)} · ${coverage.traded != null ? `${count(coverage.captured)} / ${count(coverage.traded)} traded · ${count(coverage.notTraded)} did not trade` : `${count(coverage.eligibleReceived)} / ${count(coverage.expected)} catalog`}` : 'Unavailable'],
           ['Latest verified analytics',publication ? `${dateLabel(publication.date)} · revision ${count(publication.data_version)}` : 'No publication record'],
           ['Reference through',data.referenceDate ? dateLabel(data.referenceDate) : 'Unavailable'],
           ['Classification system',data.classificationSystem || 'Unclassified']].map(([label,value])=>`<div><span>${safe(label)}</span><strong class="mono">${safe(value)}</strong></div>`).join('')}

@@ -43,12 +43,14 @@ function sourceGate(health, snapshotCoverage) {
       ? `${count(traded)} securities traded, below the ${count(minimum)} minimum sample.` : '';
     return { label: 'Observed universe coverage', detail: [below, sample].filter(Boolean).join(' ') || 'Eligible and traded counts did not establish adequate coverage.' };
   }
-  const { ratio, completenessThreshold: threshold, received, traded, expected } = coverage;
+  const { ratio, completenessThreshold: threshold, received, traded, expected, reported } = coverage;
   const observed = numeric(received) && numeric(traded) ? Math.min(received, traded) : received ?? traded;
   const below = belowCoverage(ratio, threshold);
-  const counts = numeric(observed) && numeric(expected) ? `${count(observed)} of ${count(expected)} expected securities` : 'Recorded coverage';
-  const detail = below ? `${counts} ${below}` : numeric(ratio)
-    ? 'This context does not qualify for verified market coverage.' : 'A reconciled provider roster is unavailable for this session.';
+  const counts = numeric(observed) && numeric(reported) ? `${count(observed)} of ${count(reported)} traded securities`
+    : numeric(observed) && numeric(expected) ? `${count(observed)} of ${count(expected)} catalog securities` : 'Recorded coverage';
+  const truncated = coverage.plausible === false ? 'The provider reported far fewer traded securities than recent sessions; the response may be incomplete.' : '';
+  const detail = below ? `${counts} ${below}` : truncated || (numeric(ratio)
+    ? 'This context does not qualify for verified market coverage.' : 'A reconciled provider roster is unavailable for this session.');
   return { label: 'Provider source coverage', detail };
 }
 

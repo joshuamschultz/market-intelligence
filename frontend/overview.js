@@ -35,17 +35,29 @@ const extremeSides = [['high', 'Highs'], ['low', 'Lows']];
 const dailyMoverThreshold = .10 + Number.EPSILON;
 const moverPageSize = 25;
 
+// One basis for every number: the source roster's traded names (captured vs reported), then untraded catalog names as information.
+export function captureCoverage(coverage) {
+  const { received, reported, expected, notTraded, ratio } = coverage || {};
+  const minimum = coveragePercent.format(coverage?.completenessThreshold ?? .98);
+  const share = numeric(ratio) ? ` (${coveragePercent.format(ratio)})` : '';
+  if (numeric(received) && numeric(reported)) {
+    const below = numeric(ratio) && ratio < (coverage.completenessThreshold ?? .98) ? `, below the ${minimum} minimum` : '';
+    const idle = numeric(notTraded) && notTraded > 0 ? ` ${count(notTraded)} of ${count(expected)} catalog names did not trade this session; they do not count against coverage.` : '';
+    const truncated = coverage.plausible === false && numeric(coverage.typicalReported)
+      ? ` The provider reported only ${count(coverage.sourceReported ?? reported)} traded names, well below the recent typical ${count(Math.round(coverage.typicalReported))}, so the response may be incomplete.` : '';
+    return `Captured ${count(received)} of ${count(reported)} names that traded${share}${below}.${idle}${truncated}`;
+  }
+  if (numeric(received) && numeric(expected)) return `Captured ${count(received)} of ${count(expected)} catalog names${share}. Traded-name counts are unavailable for this capture.`;
+  return `${numeric(coverage?.traded) ? `${count(coverage.traded)} traded securities in the selected universe. ` : ''}Whole-market coverage is unverified. A reconciled source roster is unavailable for this context.`;
+}
+
 export function partialCoverage(coverage, routeUrl, { score = false } = {}) {
   if (coverage?.state === 'complete') return '';
   if (coverage?.state === 'unprepared') return notice('Calculation preparation pending',
     'The source warehouse can be populated before this universe’s requested metrics have been prepared.',
     `<a href="${safe(routeUrl('settings',{tab:'jobs'}))}" class="text-link">Preparation progress ${icon('chevron-right')}</a>`);
   const total = coverage?.traded;
-  const excluded = numeric(coverage?.listed) && numeric(total) && coverage.listed > total ? ` ${count(coverage.listed-total)} eligible securities have no usable trade for the session.` : '';
-  const basis = numeric(coverage?.received) && numeric(coverage?.expected)
-    ? ` Provider coverage is ${count(coverage.received)} of ${count(coverage.expected)} expected.`
-    : ' A reconciled source roster is unavailable for this context.';
-  const message = total ? `${count(total)} traded securities in the selected universe. Whole-market coverage is unverified.${excluded}${basis}${score ? ' Market health is withheld.' : ''}`
+  const message = total ? `${captureCoverage(coverage)}${score ? ' Market health is withheld.' : ''}`
     : 'The selected context has no comparable trading data.';
   const links = `<a href="${safe(routeUrl('settings'))}" class="text-link">Data coverage ${icon('chevron-right')}</a>` +
     (score ? ` <a href="${safe(routeUrl('overview',{tab:'health',coverage:'observed'}))}" class="text-link">Explore observed coverage ${icon('chevron-right')}</a>` : '');

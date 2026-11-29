@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bulkSessionStatus, createJob, importDataset, openDatabase, updateJob } from '../backend/database.mjs';
+import { bulkSessionStatus, createJob, importDataset, latestSessionCoverage, openDatabase, updateJob } from '../backend/database.mjs';
 import { importProviderData } from '../backend/provider.mjs';
 import { dailyCaptureAvailability, performJob } from '../backend/service.mjs';
 import { readAnalysisReadiness } from '../backend/analysis-readiness.mjs';
@@ -50,7 +50,8 @@ test('recovery rejects wrong dates, conflicting rows, wrong venues, and invalid 
       return [quote('CORE4', { high: 90 })];
     },
   } });
-  assert.equal(bulkSessionStatus(db, date, { verifiedOnly: true }), null);
+  // Rejected recovery rows are not provider-reported trades, so only CORE0 is in the traded base.
+  assert.deepEqual([latestSessionCoverage(db, date).traded, latestSessionCoverage(db, date).received], [1, 1]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM daily_prices WHERE date=?').get(date).n, 1);
 });
 
@@ -63,13 +64,13 @@ test('symbol recovery is bounded when the provider cannot fill bulk gaps', async
     getDailyPrices: async ({ symbol }) => symbol ? (fallback++, []) : [quote('CORE0')],
   } });
   assert.equal(fallback, 128);
-  assert.equal(bulkSessionStatus(db, date, { verifiedOnly: true }), null);
+  assert.equal(latestSessionCoverage(db, date).traded, 1);
 });
 
 test('ordered catch-up gets a fresh daily retry budget and distinct durable job keys', (t) => {
   const { db, catalog } = fixture(t);
   importDataset(db, { provider: 'eodhd', dataset: 'bulk-eod', scope: 'full', expected: 5,
-    expectedRoster: catalog, securities: catalog, prices: [quote('CORE0')] });
+    expectedRoster: catalog.map((row) => ({ ...row, traded: true })), securities: catalog, prices: [quote('CORE0')] });
   for (let attempt = 1; attempt <= 4; attempt++) {
     const job = createJob(db, 'provider-import', { scheduledFor: date, captureAttempt: attempt });
     updateJob(db, job.id, 'complete', 100, { sourceAvailability: 'partial' });
@@ -94,7 +95,7 @@ test('ordered catch-up gets a fresh daily retry budget and distinct durable job 
 test('capture-ahead requests the adjacent missing session while retaining strict ordered updates by default', (t) => {
   const { db, catalog } = fixture(t);
   importDataset(db, { provider: 'eodhd', dataset: 'bulk-eod', scope: 'full', expected: 5,
-    expectedRoster: catalog, securities: catalog, prices: [quote('CORE0')] });
+    expectedRoster: catalog.map((row) => ({ ...row, traded: true })), securities: catalog, prices: [quote('CORE0')] });
   const queued = [];
   const clock = new Date('2024-03-12T22:00:00Z');
   createDailyTick({ enqueue: (type, payload) => queued.push({ type, payload }) }, db,
@@ -112,13 +113,15 @@ test('capture-only jobs store partial next-day data without publishing verified 
   process.env.MARKET_PRECOMPUTE = '1';
   t.after(() => { if (previous == null) delete process.env.MARKET_PRECOMPUTE; else process.env.MARKET_PRECOMPUTE = previous; });
   importDataset(db, { provider: 'eodhd', dataset: 'bulk-eod', scope: 'full', expected: 5,
-    expectedRoster: catalog, securities: catalog, prices: [quote('CORE0')] });
+    expectedRoster: catalog.map((row) => ({ ...row, traded: true })), securities: catalog, prices: [quote('CORE0')] });
   const next = '2024-03-12';
   const result = await performJob(db, 'provider-import', { bulk: true, date: next, scheduledFor: next,
     verifiedOnly: true, captureOnly: true, captureAttempt: 1 }, {
     now: () => new Date('2024-03-12T22:00:00Z'), provider: {
-      getSecurities: async () => catalog, getCorporateActions: async () => [],
-      getDailyPrices: async ({ symbol }) => symbol ? [] : [quote('CORE0', { date: next })],
+      // CORE1-4 trade but their catalog identities are ambiguous, so the capture is partial.
+      getSecurities: async () => [...catalog, ...catalog.slice(1).map((row) => ({ ...row, name: `${row.name} Other` }))],
+      getCorporateActions: async () => [],
+      getDailyPrices: async ({ symbol }) => symbol ? [] : catalog.map((row) => quote(row.symbol, { date: next })),
     },
   });
   assert.equal(result.sourceAvailability, 'partial');
@@ -131,7 +134,7 @@ test('capture-only jobs store partial next-day data without publishing verified 
 test('caught-up partial prices queue current views without falsely verifying them or racing reference capture', (t) => {
   const { db, catalog } = fixture(t);
   importDataset(db, { provider: 'eodhd', dataset: 'bulk-eod', scope: 'full', expected: 5,
-    expectedRoster: catalog, securities: catalog, prices: [quote('CORE0')] });
+    expectedRoster: catalog.map((row) => ({ ...row, traded: true })), securities: catalog, prices: [quote('CORE0')] });
   const requests = [];
   const tick = createDailyTick({ enqueue() { assert.fail('Disabled source capture must stay disabled'); },
     prepareCurrent: (point) => requests.push(point) }, db,

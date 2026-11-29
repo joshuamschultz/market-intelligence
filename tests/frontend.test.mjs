@@ -752,7 +752,7 @@ test('research workspace workflows use the published API and a copy of the local
   await route('settings', '[data-action="settings-tab"][data-value="quality"]');
   click('[data-action="settings-tab"][data-value="quality"]');
   await wait(() => $('.quality-facts'), 'data quality settings');
-  assert.match($('#quality-universe-coverage').textContent,/Source expected.*Source received.*Universe expected.*Universe received/s);
+  assert.match($('#quality-universe-coverage').textContent,/Source catalog.*Source received.*Source traded.*Universe catalog.*Universe traded.*Universe received.*Catalog names that did not trade/s);
   assert.match($('#quality-universe-coverage').textContent,/Excluded from expected roster.*Excluded from received capture.*Unverified provider common/s);
   if (expected.coverage.subtypeCoverage?.unverifiedProviderCommon>0) {
     assert.match($('#quality-universe-coverage').textContent,/remain eligible when independent subtype data is unavailable/);

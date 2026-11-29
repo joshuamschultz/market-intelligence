@@ -6,7 +6,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { analysisWorkspaceScopeHash, dailyAnalysisParent, isAnalysisCalculationJob, readAnalysisReadiness, verifiedAnalysisPublication } from './analysis-readiness.mjs';
 import { referenceArchiveScopes, reusableArchiveVersions, usableArchiveRow } from './archive-lineage.mjs';
 import {
-  bulkSessionStatus, CALCULATION_VERSION, createJob, dailyPublication, dataVersion, getWorkspace, importDataset, isoDate, jobById, listWorkspace, storeWorkspace,
+  bulkSessionStatus, CALCULATION_VERSION, createJob, latestSessionCoverage, dailyPublication, dataVersion, getWorkspace, importDataset, isoDate, jobById, listWorkspace, storeWorkspace,
   marketDay, normalizeSymbol, qualityOverrides, recordDailyPublication, today, updateJob, warehouseStatus,
 } from './database.mjs';
 import { expectedSessions, isMarketSession, latestFinalizableSession, shiftDate, weekEnd } from './calendar.mjs';
@@ -2149,14 +2149,12 @@ export async function performJob(db, type, payload, { provider = EodhdProvider()
       throw new Error('Finish current and recent calculations, stock details and ranges before the session review.');
     }
     const sessionReview = prepareDailyMarketTiming(db, engine, config);
-    const source = db.prepare(`SELECT date,version,expected,eligible_received AS eligibleReceived
-      FROM session_imports WHERE date=? AND version<=? AND scope='full' ORDER BY version DESC LIMIT 1`).get(config.date, config.dataVersion);
+    const sourceCoverage = latestSessionCoverage(db, config.date, config.dataVersion);
     const verification = readAnalysisReadiness(db, { date: config.date, dataVersion: config.dataVersion, calculationVersion: CALCULATION_VERSION });
     return { state: sessionReview.verified ? 'complete' : 'partial', date: config.date, dataVersion: config.dataVersion,
       calculationVersion: CALCULATION_VERSION, scopeHash: payload.scopeHash, completedJobs: payload.dependencies.length,
       verification: verification.state === 'ready' ? 'verified' : 'unverified', verificationReason: verification.reason ?? null,
-      sourceCoverage: source ? { ...source, ratio: source.expected > 0 && source.eligibleReceived != null
-        ? source.eligibleReceived / source.expected : null } : null, sessionReview };
+      sourceCoverage, sessionReview };
   }
   if (type === 'production-precompute') {
     const config = engine.context({ ...workspaceDefaults(db), ...payload.context });

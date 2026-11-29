@@ -229,6 +229,7 @@ export function openDatabase(filename = process.env.MARKET_DB || 'data/market.sq
   for (const [table, column, type] of [
     ['daily_prices', 'volume_basis', 'TEXT'], ['price_revisions', 'volume_basis', 'TEXT'],
     ['securities', 'isin', 'TEXT'], ['securities', 'status', "TEXT NOT NULL DEFAULT 'unknown'"], ['session_imports', 'eligible_received', 'INTEGER'],
+    ['session_capture_expected', 'traded', 'INTEGER'],
   ]) {
     const available = () => db.prepare(`PRAGMA table_info(${table})`).all().some((item) => item.name === column);
     if (!available()) {
@@ -481,7 +482,7 @@ export function importDataset(db, batch) {
     const addSession = db.prepare('INSERT INTO session_imports VALUES (?, ?, ?, ?, ?, ?, ?)');
     const sessions = new Set((batch.sessions || []).filter(isoDate));
     if (scope === 'full') for (const date of observedSessions.keys()) sessions.add(date);
-    const addExpected = db.prepare('INSERT INTO session_capture_expected VALUES (?,?,?,?)');
+    const addExpected = db.prepare('INSERT INTO session_capture_expected (run_id,date,symbol,security_id,traded) VALUES (?,?,?,?,?)');
     const addReceived = db.prepare('INSERT INTO session_capture_received VALUES (?,?,?)');
     for (const date of sessions) {
       const received = eligibleSessions.get(date) || new Set();
@@ -490,6 +491,7 @@ export function importDataset(db, batch) {
       if (!captureExpected) continue;
       for (const id of received) addReceived.run(runId, date, id);
       const roster = new Map();
+      const traded = new Map();
       for (const row of batch.expectedRoster || []) {
         const symbol = normalizeSymbol(row.symbol);
         if (!symbol || row.date && row.date !== date) continue;
@@ -497,10 +499,12 @@ export function importDataset(db, batch) {
         const id = candidate && coreIdentifier.get(candidate, date, date) ? candidate : null;
         if (roster.has(symbol) && roster.get(symbol) !== id) roster.set(symbol, null);
         else roster.set(symbol, id);
+        // Whether the provider reported a positive-volume bar for this catalog name; absent means unknown.
+        if (typeof row.traded === 'boolean') traded.set(symbol, (traded.get(symbol) ?? 0) | row.traded);
       }
       const occurrences = new Map();
       for (const id of roster.values()) if (id) occurrences.set(id, (occurrences.get(id) || 0) + 1);
-      for (const [symbol, id] of roster) addExpected.run(runId, date, symbol, occurrences.get(id) === 1 ? id : null);
+      for (const [symbol, id] of roster) addExpected.run(runId, date, symbol, occurrences.get(id) === 1 ? id : null, traded.get(symbol) ?? null);
     }
     const previousAction = db.prepare('SELECT factor,amount,known_at FROM corporate_actions WHERE security_id=? AND date=? AND type=? ORDER BY version DESC LIMIT 1');
     const splitAffectsPreviousVolume = db.prepare(`SELECT date FROM daily_prices WHERE security_id=? AND date<?
@@ -655,15 +659,96 @@ export function jobById(db, id) {
   return { ...row, payload: JSON.parse(row.payload), result: row.result == null ? null : JSON.parse(row.result) };
 }
 
-export function bulkSessionStatus(db, date, { verifiedOnly = false, threshold = 0.98 } = {}) {
+// Coverage = traded names captured / traded names the provider reported. Catalog names without a positive-volume bar are not
+// in the base; traded names dropped for identity or quote reasons stay in it as gaps.
+export const COVERAGE_THRESHOLD = 0.98;
+// A session whose traded count is below this share of the recent median is treated as a truncated provider response.
+export const TRADED_PLAUSIBILITY = 0.9;
+const TRADED_HISTORY = 10;
+const TRADED_HISTORY_MINIMUM = 3;
+
+// Legacy rosters have no traded flag: an unresolved name counts as traded (unknown, so conservatively a gap), a resolved
+// name counts as traded when the run captured it or a positive-volume bar for that session was stored by that revision.
+export function sessionRoster(db, ledger) {
+  return db.prepare(`SELECT m.security_id AS securityId, c.security_id IS NOT NULL AS captured, m.traded IS NULL AS legacy,
+    coalesce(m.traded, m.security_id IS NULL OR c.security_id IS NOT NULL OR EXISTS (SELECT 1 FROM price_revisions p
+      WHERE p.date=m.date AND p.security_id=m.security_id AND p.version<=? AND p.volume>0)) AS traded
+    FROM session_capture_expected m LEFT JOIN session_capture_received c ON c.run_id=m.run_id AND c.date=m.date AND c.security_id=m.security_id
+    WHERE m.run_id=? AND m.date=?`).all(ledger.version, ledger.run_id, ledger.date);
+}
+
+export function captureCounts(db, ledger) {
+  if (!ledger) return null;
+  const { expected, eligible_received: received } = ledger;
+  const roster = expected > 0 && received != null ? sessionRoster(db, ledger) : [];
+  const capturedTotal = roster.length ? db.prepare('SELECT count(*) AS n FROM session_capture_received WHERE run_id=? AND date=?')
+    .get(ledger.run_id, ledger.date).n : null;
+  if (!roster.length || roster.length !== expected || capturedTotal !== received) {
+    return { expected: expected ?? null, traded: null, received: received ?? null, notTraded: null, basis: 'catalog', roster: null };
+  }
+  const traded = roster.filter((row) => row.traded).length;
+  return { expected, traded, received: roster.filter((row) => row.captured && row.traded).length, notTraded: expected - traded,
+    basis: roster.some((row) => row.legacy) ? 'traded-derived' : 'traded', roster };
+}
+
+// Median traded count of the previous stored sessions (latest revision per date) that have a traded count.
+export function typicalTraded(db, date, version = Number.MAX_SAFE_INTEGER) {
+  const ledgers = db.prepare(`SELECT s.*, r.provider FROM session_imports s JOIN ingestion_runs r ON r.id=s.run_id
+    WHERE s.date<? AND s.version<=? AND s.scope='full' AND s.expected>0 AND r.provider='eodhd' AND r.status='complete'
+      AND EXISTS (SELECT 1 FROM session_capture_expected m WHERE m.run_id=s.run_id AND m.date=s.date)
+    ORDER BY s.date DESC, s.version DESC`).iterate(date, version);
+  const counts = [];
+  let last = null;
+  for (const ledger of ledgers) {
+    if (ledger.date === last) continue;
+    last = ledger.date;
+    const traded = captureCounts(db, ledger).traded;
+    if (traded != null) counts.push(traded);
+    if (counts.length === TRADED_HISTORY) break;
+  }
+  if (counts.length < TRADED_HISTORY_MINIMUM) return null;
+  counts.sort((a, b) => a - b);
+  const middle = counts.length >> 1;
+  return counts.length % 2 ? counts[middle] : (counts[middle - 1] + counts[middle]) / 2;
+}
+
+// The one coverage rule: captured traded names / reported traded names (catalog names when no traded count exists).
+export function coverageVerdict({ received, traded, expected, sourceTraded = traded, typical = null, threshold = COVERAGE_THRESHOLD }) {
+  const base = traded ?? expected;
+  const ratio = base > 0 && received != null ? received / base : null;
+  const plausible = typical == null || sourceTraded == null || sourceTraded >= TRADED_PLAUSIBILITY * typical;
+  return { base, ratio, threshold, plausible, typicalTraded: typical,
+    verified: ratio != null && ratio >= threshold && ratio <= 1 && plausible };
+}
+
+export function sessionCoverage(db, ledger, { typical, threshold } = {}) {
+  const counts = captureCounts(db, ledger);
+  if (!counts) return null;
+  const { roster, ...stored } = counts;
+  if (typical === undefined) typical = stored.traded == null ? null : typicalTraded(db, ledger.date, ledger.version);
+  return { date: ledger.date, version: ledger.version, ...stored, eligibleReceived: ledger.eligible_received ?? null,
+    ...coverageVerdict({ ...stored, typical, threshold }) };
+}
+
+export function latestSessionCoverage(db, date, version = Number.MAX_SAFE_INTEGER) {
+  const ledger = date ? db.prepare(`SELECT * FROM session_imports WHERE date=? AND version<=? AND scope='full'
+    ORDER BY version DESC LIMIT 1`).get(date, version) : null;
+  return ledger ? sessionCoverage(db, ledger) : null;
+}
+
+export function bulkSessionStatus(db, date, { verifiedOnly = false, threshold = COVERAGE_THRESHOLD } = {}) {
   const ledger = db.prepare(`
     SELECT s.*, r.dataset, r.provider FROM session_imports s JOIN ingestion_runs r ON r.id=s.run_id
     WHERE s.date=? AND s.scope='full' AND s.received>0 AND r.provider='eodhd' AND r.status='complete'
       AND (r.dataset='bulk-eod' OR r.dataset LIKE 'bootstrap-current-coverage:%')
     ORDER BY s.version DESC
   `).all(date);
-  const classified = ledger.find((row) => row.expected > 0 && row.eligible_received != null
-    && row.eligible_received / row.expected >= threshold && row.eligible_received <= row.expected);
+  let typical;
+  const classified = ledger.find((row) => {
+    if (!(row.expected > 0) || row.eligible_received == null) return false;
+    if (typical === undefined) typical = typicalTraded(db, date);
+    return sessionCoverage(db, row, { typical, threshold }).verified;
+  });
   return classified ?? (!verifiedOnly ? ledger.find((row) => row.expected == null) ?? null : null);
 }
 
@@ -691,7 +776,11 @@ export function warehouseStatus(db) {
     detail: row.detail ? JSON.parse(row.detail) : null, version: row.version,
   }));
   const lastRun = runs.find((run) => run.status === 'complete');
-  const latestSession = latest ? db.prepare("SELECT date, expected, received, eligible_received AS eligibleReceived, version FROM session_imports WHERE date=? AND scope='full' ORDER BY version DESC LIMIT 1").get(latest) : null;
+  const ledger = latest ? db.prepare("SELECT * FROM session_imports WHERE date=? AND scope='full' ORDER BY version DESC LIMIT 1").get(latest) : null;
+  const coverage = ledger ? sessionCoverage(db, ledger) : null;
+  const latestSession = ledger ? { date: ledger.date, expected: ledger.expected, received: ledger.received, eligibleReceived: ledger.eligible_received,
+    version: ledger.version, traded: coverage.traded, captured: coverage.received, notTraded: coverage.notTraded, ratio: coverage.ratio,
+    basis: coverage.basis, plausible: coverage.plausible, verified: coverage.verified } : null;
   const latestPublication = latestSession ? dailyPublication(db, latestSession.date, latestSession.version) : null;
   const observed = db.prepare(`
     SELECT (SELECT count(*) FROM corporate_actions) AS corporateActions,
@@ -703,7 +792,7 @@ export function warehouseStatus(db) {
       (SELECT count(*) FROM securities WHERE type IN ('etf','index') AND first_seen IS NOT NULL) AS benchmarks
   `).get();
   return {
-    state: !latest ? 'empty' : latestSession?.expected && latestSession.eligibleReceived === latestSession.expected ? 'available' : 'partial',
+    state: !latest ? 'empty' : latestSession?.verified ? 'available' : 'partial',
     earliestDate: earliest, latestDate: latest, prices, securities, dataVersion: dataVersion(db),
     calculationVersion: CALCULATION_VERSION, lastSuccess: lastRun?.finishedAt || null,
     provider: lastRun?.provider || null, runs, latestSession: latestSession || null, latestPublication,

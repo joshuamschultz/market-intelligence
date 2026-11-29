@@ -1,7 +1,7 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { getHeapStatistics } from 'node:v8';
 import { createHash } from 'node:crypto';
-import { CALCULATION_VERSION, dataVersion, getWorkspace, isoDate, listWorkspace, marketDay, normalizeSymbol, qualityOverrides } from './database.mjs';
+import { CALCULATION_VERSION, captureCounts, coverageVerdict, dataVersion, getWorkspace, isoDate, listWorkspace, marketDay, normalizeSymbol, qualityOverrides, typicalTraded } from './database.mjs';
 import { expectedSessions, isMarketSession, shiftDate, weekEnd } from './calendar.mjs';
 import { AVERAGES, DEFAULT_WINDOWS, alignSeries, change, detailRiskInputs, finite, indexPriceSeries, prepareBars, quantile, returnWindow,
   sharePriceIndex, splitFactorBetween, stockMetrics, stockTechnicals } from './metrics.mjs';
@@ -1194,8 +1194,14 @@ export function createEngine(db) {
     }
     const { ledger } = frame;
     const core = config.universe.id === 'us-core';
+    if (!Object.hasOwn(frame, 'capture')) {
+      frame.capture = ledger?.provider === 'eodhd' ? captureCounts(db, ledger) : null;
+      frame.typicalTraded = frame.capture?.traded != null ? typicalTraded(db, config.date, ledger.version) : null;
+    }
+    const capture = core ? frame.capture : null;
     const sourceExpected = core ? ledger?.expected ?? null : null;
     const sourceReceived = ledger?.eligible_received ?? null;
+    const sourceTraded = capture?.traded ?? null;
     const excludedBySubtype = Object.fromEntries(refinements.map((type) => [type, 0]));
     for (const subtype of subtypeExclusions.values()) excludedBySubtype[subtype]++;
     let excludedExpected = 0;
@@ -1203,32 +1209,30 @@ export function createEngine(db) {
     let receivedExact = null;
     let expected = sourceExpected;
     let received = sourceReceived;
-    if (subtypeExclusions.size && sourceExpected != null && ledger?.provider === 'eodhd') {
-      const roster = db.prepare('SELECT security_id FROM session_capture_expected WHERE run_id=? AND date=?')
-        .all(ledger.run_id, config.date);
-      const capturedIds = db.prepare('SELECT security_id FROM session_capture_received WHERE run_id=? AND date=?')
-        .all(ledger.run_id, config.date);
-      if (roster.length === sourceExpected && capturedIds.length === sourceReceived) {
-        const rosterIds = new Set(roster.map(({ security_id }) => security_id));
-        const retainedIds = new Set(traded.map((stock) => stock.securityId));
-        excludedExpected = roster.filter(({ security_id }) => subtypeExclusions.has(security_id)).length;
-        excludedReceived = capturedIds.filter(({ security_id }) => rosterIds.has(security_id) && subtypeExclusions.has(security_id)).length;
-        expected -= excludedExpected;
-        received = capturedIds.filter(({ security_id }) => rosterIds.has(security_id) && retainedIds.has(security_id)).length;
-        receivedExact = true;
-      } else {
-        // A legacy counts-only ledger cannot show which refined instruments it counted.
-        received = null;
-        excludedReceived = null;
-        receivedExact = false;
-      }
+    let reported = sourceTraded;
+    if (capture?.roster) {
+      // Exact roster: drop refined subtypes from catalog and traded counts, and count only retained captured names.
+      const retainedIds = new Set(traded.map((stock) => stock.securityId));
+      const refined = capture.roster.filter(({ securityId }) => subtypeExclusions.has(securityId));
+      excludedExpected = refined.length;
+      excludedReceived = refined.filter((row) => row.captured).length;
+      expected -= excludedExpected;
+      reported -= refined.filter((row) => row.traded).length;
+      received = capture.roster.filter((row) => row.captured && row.traded && retainedIds.has(row.securityId)).length;
+      receivedExact = subtypeExclusions.size ? true : null;
+    } else if (subtypeExclusions.size && sourceExpected != null && ledger?.provider === 'eodhd') {
+      // A legacy counts-only ledger cannot show which refined instruments it counted.
+      received = null;
+      excludedReceived = null;
+      receivedExact = false;
     }
     const count = received == null ? null : Math.min(received, traded.length);
-    const ratio = expected > 0 && count != null ? count / expected : null;
+    const verdict = coverageVerdict({ received: count, traded: reported, expected, sourceTraded,
+      typical: core ? frame.typicalTraded : null, threshold: config.threshold });
+    const { ratio } = verdict;
     const missingPrices = result.stocks.length - traded.length;
     const state = !traded.length ? (result.stocks.length ? 'partial' : 'empty')
-      : ratio != null && ratio >= config.threshold && ratio <= 1 && traded.length <= expected && !config.universe.definition.observedOnly
-        ? 'complete' : 'partial';
+      : verdict.verified && traded.length <= expected && !config.universe.definition.observedOnly ? 'complete' : 'partial';
     const priorCoverage = marketFrame?.result.coverage;
     let ranked = 0, classified = 0, knownReference = 0, splitAnomalies = 0, float = 0;
     const requirements = [20, 50, 200, 22, 253, 2].map((lookback) => dates.at(-lookback));
@@ -1253,6 +1257,9 @@ export function createEngine(db) {
     }
     result.coverage = {
       state, ratio, expected, listed: result.stocks.length, traded: traded.length, received, sourceExpected, sourceReceived,
+      reported, sourceReported: sourceTraded, notTraded: reported == null || expected == null ? null : expected - reported,
+      coverageBasis: core ? capture?.basis ?? (sourceExpected == null ? null : 'catalog') : null,
+      plausible: verdict.plausible, typicalReported: verdict.typicalTraded,
       subtypeCoverage: { excluded: subtypeExclusions.size, excludedBySubtype, excludedExpected, excludedReceived, receivedExact,
         unverifiedProviderCommon: priorCoverage?.subtypeCoverage.unverifiedProviderCommon ?? unverifiedProviderCommon },
       missingPrices, completenessThreshold: config.threshold,

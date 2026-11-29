@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { dataVersion, importDataset, isoDate, marketDay, normalizeExchange, normalizeSymbol, normalizeType, openDatabase } from '../backend/database.mjs';
+import { captureCounts, dataVersion, importDataset, isoDate, marketDay, normalizeExchange, normalizeSymbol, normalizeType, openDatabase } from '../backend/database.mjs';
 import { isMarketSession } from '../backend/calendar.mjs';
 import { normalizeIssuerName } from '../backend/sec.mjs';
 import { verifiedCorrectionSymbols } from './apply-verified-correction.mjs';
@@ -39,7 +39,8 @@ export function reconcileCurrentCapture(db, {
   if (!dryRun && duplicates) {
     const receipt = JSON.parse(duplicates.detail).warnings.find((warning) => warning.startsWith('Verified benchmark receipts '));
     const recorded = receipt ? JSON.parse(receipt.slice('Verified benchmark receipts '.length)) : {};
-    return { id: duplicates.id, version: duplicates.version, expected: duplicates.expected,
+    const { traded } = captureCounts(db, { ...duplicates, run_id: duplicates.id, date });
+    return { id: duplicates.id, version: duplicates.version, expected: duplicates.expected, traded,
       received: duplicates.received, eligibleReceived: duplicates.eligible_received, date, duplicate: true, ...recorded };
   }
 
@@ -188,6 +189,8 @@ export function reconcileCurrentCapture(db, {
   }
   const expected = useCurrentRoster ? coreSymbols.size : null;
   const corePositiveVolume = [...coreSymbols].filter((symbol) => resolved.get(symbol)?.quote?.volume > 0).length;
+  // Traded means the provider reported any positive-volume bar for the name, whether or not its identity resolved.
+  const tradedSymbols = new Set([...coreSymbols].filter((symbol) => (bars.get(symbol) || []).some((row) => Number(row.volume) > 0)));
   const benchmarksReceived = [...benchmarkSymbols].filter((symbol) => {
     const record = resolved.get(symbol);
     if (!record?.quote) return false;
@@ -197,7 +200,7 @@ export function reconcileCurrentCapture(db, {
       && Number(close) >= Number(low) && Number(close) <= Number(high)
       && (record.type === 'index' ? Number(volume) >= 0 : Number(volume) > 0);
   });
-  const result = { date, knownAt, expected, captureMatchingBars: [...bars.values()].flat().length,
+  const result = { date, knownAt, expected, traded: useCurrentRoster ? tradedSymbols.size : null, captureMatchingBars: [...bars.values()].flat().length,
     reconcilableBars: observed.length, positiveVolume: observed.filter((row) => row.volume > 0).length,
     corePositiveVolume, benchmarksReceived, currentOnlyIdentifiers: declarations.length, corporateActions: verifiedActions.length,
     reasons, examples, catalogHash, pricesHash, dataVersion: dataVersion(db), dryRun };
@@ -206,7 +209,8 @@ export function reconcileCurrentCapture(db, {
   const imported = importDataset(db, {
     provider: 'eodhd', dataset: 'bulk-eod', scope: 'full', catalogDate: knownAt, expected, sessions: [date],
     securities: declarations, prices: observed, corporateActions: verifiedActions,
-    expectedRoster: useCurrentRoster ? [...coreSymbols].map((symbol) => ({ symbol, securityId: resolved.get(symbol)?.id ?? null })) : [],
+    expectedRoster: useCurrentRoster ? [...coreSymbols].map((symbol) => ({ symbol, securityId: resolved.get(symbol)?.id ?? null,
+      traded: tradedSymbols.has(symbol) })) : [],
     warnings: [capturedKey, `Source catalog SHA256 ${catalogHash}`, `Bulk price SHA256 ${pricesHash}`,
       `Verified benchmark receipts ${JSON.stringify({ benchmarksReceived, corporateActions: verifiedActions.length, reasons })}`, ...warnings,
       'Unknown ticker and listing histories remain unknown.',

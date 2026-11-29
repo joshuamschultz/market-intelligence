@@ -518,10 +518,15 @@ test('a point-in-time cohort job retains the entry quote published by the event 
   closeTo(job.result.results[0].summary.mean, 10);
 });
 
-test('a partial bulk response retries on eligible-core coverage before publishing analytics', async (t) => {
+test('a truncated bulk response retries on the traded-count guard before publishing analytics', async (t) => {
   const { db } = dbFor(t);
   const date = latestFinalizableSession();
   const securities = [security('ASTR'), security('BORE'), security('SPY', { type: 'ETF' })];
+  // Three prior sessions where both core names traded make a one-name response implausibly small.
+  for (const day of expectedSessions(shiftDate(date, -10), date).slice(-4, -1)) {
+    importDataset(db, { provider: 'eodhd', dataset: 'bulk-eod', scope: 'full', expected: 2, sessions: [day], securities: securities.slice(0, 2),
+      expectedRoster: ['ASTR', 'BORE'].map((symbol) => ({ symbol, traded: true })), prices: ['ASTR', 'BORE'].map((symbol) => price(symbol, day, 100)) });
+  }
   let first = true;
   const provider = {
     getSecurities: async () => securities,
