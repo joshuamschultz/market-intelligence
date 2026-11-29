@@ -193,7 +193,7 @@ export function indexPriceSeries(bars) {
   }
   return { bars, lastMissing, lastSplit, validVolumes, validDollars, validFloats, validEdges,
     close, volume, dollars, turnover, upVolume, downVolume, integralVolume,
-    obv, obvObserved, obvMissing, streak, lastValid, nextTraded, ema: new Map() };
+    obv, obvObserved, obvMissing, streak, lastValid, nextTraded, ema: new Map(), bases: new Map() };
 }
 
 export function sharePriceIndex(view, index, offset) {
@@ -438,6 +438,178 @@ function highVolumeCounts(series, index, row) {
   row.accumulation_2x_20d = complete ? up2x - down2x : null;
 }
 
+// Walk-forward base tracker. A close below the running peak by more than the noise band opens a base;
+// a later close above that peak resolves it as a breakout, and an intraday low deeper than the maximum
+// resolves it as a failure. Resolutions lasting at least the minimum duration are counted events.
+export const BASE_NOISE_PCT = 0.025;
+export const BASE_MIN_DURATION = 10;
+export const BASE_MAX_DEPTH = 0.40;
+export const BASE_COUNT_WINDOW = 126;
+// The walk starts on a fixed weekday grid: the latest grid weekday at least BASE_HORIZON weekdays
+// before the measurement date, with grid points every BASE_ANCHOR_STEP weekdays. The start depends
+// only on dates, so any series holding those bars gives the same reading (engine views keep at least
+// 1,015 calendar days, above the 566-weekday maximum), and every date between grid points shares one cached walk.
+export const BASE_HORIZON = 504;
+export const BASE_ANCHOR_STEP = 63;
+const BASE_STATES = ['none', 'basing', 'breakout', 'failed'];
+const BASE_FIELDS = ['base_status', 'base_high_price', 'base_high_date', 'base_low_price', 'base_low_date', 'base_depth_pct',
+  'base_duration_days', 'days_since_base_low', 'pct_from_base_high', 'is_breaking_out', 'base_count_success_6m', 'base_count_failed_6m'];
+const DAY = 86_400_000;
+
+function weekdayOrdinal(date) {
+  const time = typeof date === 'string' && date.length === 10 ? Date.parse(`${date}T00:00:00Z`) : Number.NaN;
+  if (!Number.isFinite(time)) return null;
+  const days = time / DAY + 3;
+  const week = Math.floor(days / 7);
+  return week * 5 + Math.min(days - week * 7, 5);
+}
+
+function weekdayDate(ordinal) {
+  const week = Math.floor(ordinal / 5);
+  return new Date((week * 7 + ordinal - week * 5 - 3) * DAY).toISOString().slice(0, 10);
+}
+
+function baseAnchor(date) {
+  const ordinal = weekdayOrdinal(date);
+  return ordinal == null ? null : Math.floor((ordinal - BASE_HORIZON) / BASE_ANCHOR_STEP) * BASE_ANCHOR_STEP;
+}
+
+// First position whose bars all fall on or after the anchor date; leading empty sessions are skipped.
+function baseStart(bars, last, anchor, floor = 0) {
+  if (anchor == null) return Math.max(floor, last - BASE_HORIZON + 1);
+  const from = weekdayDate(anchor);
+  let first = last;
+  while (first > floor && !(bars[first - 1] && bars[first - 1].date < from)) first--;
+  while (first < last && !bars[first]?.traded) first++;
+  return first;
+}
+
+// Untraded and missing sessions hold state; an unverified split restarts it because earlier prices are not comparable.
+function walkBases(bars, first, last, emit) {
+  let peak = null, peakAt = -1, low = null, lowAt = -1, basing = false;
+  for (let at = first; at <= last; at++) {
+    const bar = bars[at];
+    if (!bar?.traded || !finite(bar.close) || !finite(bar.low)) continue;
+    if (bar.unverifiedSplit) peak = null;
+    const { close } = bar;
+    let status = 0;
+    let event = 0;
+    let shown = null;
+    if (peak == null || close > peak) {
+      if (peak != null && basing) {
+        status = 2;
+        event = at - peakAt >= BASE_MIN_DURATION ? 1 : 0;
+        shown = [peakAt, lowAt];
+      }
+      peak = close; peakAt = at; low = null; lowAt = -1; basing = false;
+    } else if (close <= peak * (1 - BASE_NOISE_PCT)) {
+      basing = true;
+      if (low == null || bar.low < low) {
+        low = bar.low;
+        lowAt = at;
+      }
+      if ((peak - low) / peak > BASE_MAX_DEPTH) {
+        status = 3;
+        event = at - peakAt >= BASE_MIN_DURATION ? 2 : 0;
+        shown = [peakAt, lowAt];
+        peak = close; peakAt = at; low = null; lowAt = -1; basing = false;
+      }
+    }
+    if (!shown) {
+      status = basing ? 1 : 0;
+      shown = [peakAt, lowAt];
+    }
+    emit(at, status, event, shown[0], shown[1]);
+  }
+}
+
+function writeBaseReading(row, bars, at, status, peakAt, lowAt, successes, failures) {
+  const close = bars[at].close;
+  const high = bars[peakAt].close;
+  const low = lowAt >= 0 ? bars[lowAt].low : null;
+  Object.assign(row, {
+    base_status: BASE_STATES[status], base_high_price: high, base_high_date: bars[peakAt].date,
+    base_low_price: low, base_low_date: low == null ? null : bars[lowAt].date,
+    base_depth_pct: low == null ? null : (high - low) / high, base_duration_days: at - peakAt,
+    days_since_base_low: low == null ? null : at - lowAt, pct_from_base_high: change(close, high),
+    is_breaking_out: status === 2, base_count_success_6m: successes, base_count_failed_6m: failures,
+  });
+}
+
+function directBases(series, index, row) {
+  const first = baseStart(series, index, baseAnchor(series[index].date));
+  const window = index - BASE_COUNT_WINDOW + 1;
+  let output;
+  let successes = 0;
+  let failures = 0;
+  walkBases(series, first, index, (at, status, event, peakAt, lowAt) => {
+    if (at >= window && event === 1) successes++;
+    if (at >= window && event === 2) failures++;
+    if (at === index) output = [status, peakAt, lowAt];
+  });
+  writeBaseReading(row, series, index, ...output, successes, failures);
+}
+
+function anchoredBases(index, end, anchor) {
+  const { bars } = index;
+  const first = baseStart(bars, end, anchor);
+  const stop = weekdayDate(anchor + BASE_HORIZON + BASE_ANCHOR_STEP);
+  let last = end;
+  while (last + 1 < bars.length && !(bars[last + 1] && bars[last + 1].date >= stop)) last++;
+  const size = last - first + 1;
+  if (size > 32_000) return null;
+  // Offsets fit 16 bits because one grid cell spans at most BASE_HORIZON + BASE_ANCHOR_STEP weekdays.
+  const record = { first, last, status: new Int8Array(size).fill(-1), peakAt: new Int16Array(size), lowAt: new Int16Array(size),
+    successes: new Int16Array(size + 1), failures: new Int16Array(size + 1) };
+  let position = first;
+  walkBases(bars, first, last, (at, status, event, peakAt, lowAt) => {
+    for (; position < at; position++) {
+      record.successes[position - first + 1] = record.successes[position - first];
+      record.failures[position - first + 1] = record.failures[position - first];
+    }
+    const slot = at - first;
+    record.status[slot] = status;
+    record.peakAt[slot] = peakAt - first;
+    record.lowAt[slot] = lowAt < 0 ? -1 : lowAt - first;
+    record.successes[slot + 1] = record.successes[slot] + Number(event === 1);
+    record.failures[slot + 1] = record.failures[slot] + Number(event === 2);
+    position = at + 1;
+  });
+  for (; position <= last; position++) {
+    record.successes[position - first + 1] = record.successes[position - first];
+    record.failures[position - first + 1] = record.failures[position - first];
+  }
+  return record;
+}
+
+function baseTracker(series, index, row) {
+  const today = series[index];
+  if (!today?.traded || !finite(today.close) || !finite(today.low)) {
+    for (const field of BASE_FIELDS) row[field] = null;
+    return;
+  }
+  const prepared = seriesViews.get(series);
+  const anchor = baseAnchor(today.date);
+  if (!prepared || anchor == null) return directBases(series, index, row);
+  const { index: shared, offset } = prepared;
+  const end = index + offset;
+  let record = shared.bases.get(anchor);
+  if (!record) {
+    record = anchoredBases(shared, end, anchor);
+    if (!record) return directBases(series, index, row);
+    // Dates are usually prepared in order; keep the current and previous grid cells only.
+    if (shared.bases.size >= 2) shared.bases.delete(shared.bases.keys().next().value);
+    shared.bases.set(anchor, record);
+  }
+  // A view that starts after the grid start lacks part of the walk, so it is calculated from its own bars.
+  if (offset > record.first || end > record.last || record.status[end - record.first] < 0) return directBases(series, index, row);
+  const slot = end - record.first;
+  const window = Math.max(0, slot - BASE_COUNT_WINDOW + 1);
+  const lowAt = record.lowAt[slot];
+  writeBaseReading(row, shared.bars, end, record.status[slot], record.peakAt[slot] + record.first, lowAt < 0 ? -1 : lowAt + record.first,
+    record.successes[slot + 1] - record.successes[window], record.failures[slot + 1] - record.failures[window]);
+}
+
 function indexedPriceVolume(series, position, row, volumeWindows, { index, offset }) {
   const end = position + offset;
   const last = index.lastValid[end];
@@ -598,12 +770,26 @@ export function stockTechnicals(series, { averages = AVERAGES, windows = DEFAULT
     row[`up_volume_${n}d`] = ud.upPercent;
     row[`float_turnover_${n}d`] = turnover;
   }
+  if (!Object.hasOwn(row, 'adv_5d')) {
+    // Same validity as adv_20d, without adding the other five-session volume fields.
+    const recent = windowBars(series, index - 4, index);
+    row.adv_5d = recent?.every((item) => finite(item.volume) && finite(item.dollarVolume)) ? mean(recent.map((item) => item.dollarVolume)) : null;
+  }
+  row.dollar_volume_accel_5_20 = change(row.adv_5d, row.adv_20d);
+  const ranges = windowBars(series, index - 19, index);
+  row.adr_20d = ranges?.every((item) => finite(item.high) && item.low > 0) ? mean(ranges.map((item) => item.high / item.low - 1)) : null;
   row.float_turnover_1d = null;
   row.volume_trend = change(row.avg_volume_20d, row.avg_volume_50d);
   row.volume_contraction = change(row.avg_volume_10d, row.avg_volume_50d);
   row.breakout_volume = row.rvol_20d;
-  for (const n of [20, 50, 100, 252]) {
+  for (const n of [10, 20, 50, 100, 252]) {
     const extremes = technicalExtremes(series, index, n);
+    if (n <= 50) {
+      row[`high_${n}d`] = extremes.high;
+      row[`low_${n}d`] = extremes.low;
+      row[`base_depth_${n}d`] = extremes.high > 0 ? (extremes.high - extremes.low) / extremes.high : null;
+      if (n === 10) continue;
+    }
     row[`new_high_${n}d`] = extremes.newHigh;
     row[`new_low_${n}d`] = extremes.newLow;
     if (n === 252) {
@@ -641,6 +827,7 @@ export function stockTechnicals(series, { averages = AVERAGES, windows = DEFAULT
   row.consolidation_range_20d = daily ? change(Math.max(...daily.slice(1).map((item) => item.high)), Math.min(...daily.slice(1).map((item) => item.low))) : null;
   row.consolidation_duration = consolidationDuration(series, index);
   priceVolumeFeatures(series, index, row, volumeWindows);
+  baseTracker(series, index, row);
   return row;
 }
 

@@ -8,6 +8,7 @@ import { CALCULATION_VERSION, dataVersion, getWorkspace, isoDate, listWorkspace,
 import { createEngine, UNIVERSES } from './engine.mjs';
 import { attachGroupMembershipVelocity, groupMembershipBasis, isCurrentGroupMembership } from './group-velocity.mjs';
 import { readMaterializedHistory } from './materialization.mjs';
+import { BASE_COUNT_WINDOW, BASE_MAX_DEPTH, BASE_MIN_DURATION, BASE_NOISE_PCT } from './metrics.mjs';
 import { readPreparedMarketTiming } from './market-timing.mjs';
 import { readPreparedRanks, preparationInput } from './preparation.mjs';
 import { readPreparedChart, readPreparedDetail } from './prepared-details.mjs';
@@ -23,12 +24,33 @@ import { decodeStoredJson } from './storage-codec.mjs';
 import { stockColumns, stockFields } from './ai-tools.mjs';
 
 export const researchError = (message, status = 400) => Object.assign(new Error(message), { status });
-const currencies = new Set(['close', 'open', 'high', 'low', 'dollarVolume', 'market_cap', 'adv_20d']);
-const units = (key) => key.startsWith('return_') || ['relative_return_21d', 'distance_high_252d'].includes(key) ? 'fraction'
+const currencies = new Set(['close', 'open', 'high', 'low', 'dollarVolume', 'market_cap', 'adv_20d', 'adv_5d', 'base_high_price', 'base_low_price']);
+const fractions = new Set(['relative_return_21d', 'distance_high_252d', 'gap', 'adr_20d', 'dollar_volume_accel_5_20', 'base_depth_pct', 'pct_from_base_high']);
+const units = (key) => key.startsWith('return_') || key.startsWith('base_depth_') || fractions.has(key) ? 'fraction'
   : key.includes('velocity') || key === 'industryVelocity' ? 'percentile points'
     : ['rsPercentile', 'industryRS', 'industryBreadth'].includes(key) ? 'percent'
-      : currencies.has(key) ? 'USD' : ['volume', 'float', 'shares'].includes(key) ? 'shares'
-        : key.endsWith('Date') || key.endsWith('KnownAt') ? 'ISO date' : 'native';
+      : currencies.has(key) || /^(?:high|low)_\d+d$/.test(key) ? 'USD' : ['volume', 'float', 'shares'].includes(key) ? 'shares'
+        : ['base_duration_days', 'days_since_base_low'].includes(key) ? 'sessions'
+          : key.endsWith('Date') || key.endsWith('KnownAt') || key.endsWith('_date') ? 'ISO date' : 'native';
+const percent = (value) => `${+(value * 100).toFixed(2)}%`;
+const baseRule = `Walk-forward base on split-adjusted daily bars: a close more than ${percent(BASE_NOISE_PCT)} below the running peak close opens a base; a later close above that peak is a breakout; an intraday low more than ${percent(BASE_MAX_DEPTH)} below the peak is a failure.`;
+const stockDefinitions = {
+  gap: 'Session open divided by the prior comparable close, minus one.',
+  gap_up: 'Opening gap above 2%.', gap_down: 'Opening gap below -2%.',
+  adr_20d: 'Mean of high divided by low, minus one, over the latest 20 comparable sessions including the session.',
+  adv_5d: 'Mean dollar volume over the latest 5 comparable sessions including the session.',
+  dollar_volume_accel_5_20: '5-session average dollar volume divided by 20-session average dollar volume, minus one.',
+  base_status: `${baseRule} One of none, basing, breakout (this session closed above the prior peak from an open base) or failed (this session exceeded the depth limit).`,
+  base_high_price: `${baseRule} Peak close of the current base; on a breakout or failure session, the peak of the base that just resolved.`,
+  base_high_date: 'Session of the base peak close.', base_low_price: 'Lowest intraday low since the base opened; null without a base.',
+  base_low_date: 'Session of the base low.', base_depth_pct: 'Base peak minus base low, divided by the base peak.',
+  base_duration_days: 'Sessions from the base peak to this session.', days_since_base_low: 'Sessions from the base low to this session.',
+  pct_from_base_high: 'Close divided by the base peak, minus one.', is_breaking_out: 'True when base_status is breakout.',
+  base_count_success_6m: `Breakouts from bases of at least ${BASE_MIN_DURATION} sessions resolved in the latest ${BASE_COUNT_WINDOW} sessions.`,
+  base_count_failed_6m: `Failures of bases of at least ${BASE_MIN_DURATION} sessions resolved in the latest ${BASE_COUNT_WINDOW} sessions.`,
+};
+for (const n of [10, 20, 50]) Object.assign(stockDefinitions, { [`high_${n}d`]: `Highest intraday high over the latest ${n} comparable sessions.`,
+  [`low_${n}d`]: `Lowest intraday low over the latest ${n} comparable sessions.`, [`base_depth_${n}d`]: `high_${n}d minus low_${n}d, divided by high_${n}d.` });
 const monitorKeys = ['down_13pct_34d', 'up_13pct_34d'];
 const listKinds = ['watchlist', 'screen', 'chartbook', 'market-chartbook'];
 const finite = Number.isFinite;
@@ -668,7 +690,8 @@ export function createResearchEngine(db, { now = () => new Date(), workspaceWrit
         definition: 'Percent advancing minus percent declining among comparable stocks.' },
       { key: 'adRatio', label: 'Advance / decline ratio', family: 'Market breadth', unit: 'ratio',
         definition: 'Number of advancing stocks divided by the number declining.' },
-      ...stockFields.map((key) => ({ key, label: key, family: 'Prepared stock field', unit: units(key) })),
+      ...stockFields.map((key) => ({ key, label: key, family: 'Prepared stock field', unit: units(key),
+        ...(stockDefinitions[key] && { definition: stockDefinitions[key] }) })),
       { key: 'velocity12w', label: '12-week industry RS improvement', family: 'Industry strength', unit: 'percentile points',
         definition: 'Current industry relative-strength percentile minus the comparable percentile twelve weekly observations earlier.' },
     ];

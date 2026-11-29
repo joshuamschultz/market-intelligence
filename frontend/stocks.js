@@ -94,6 +94,8 @@ function currentSignals(data) {
     ['Price vs 20D SMA', rate(data.vs_sma_20d)], ['Price vs 50D SMA', rate(data.vs_sma_50d)], ['Price vs 200D SMA', rate(data.vs_sma_200d)],
     ['Price vs 20D EMA', rate(data.vs_ema_20d)], ['20D EMA slope', rate(data.slope_ema_20d), '5-session change'],
     ['14D ATR contraction', rate(data.atr_contraction)], ['Consolidation sessions', count(data.consolidation_duration)],
+    ['Average daily range (20D)', rate(data.adr_20d, 2, false)], ['5D vs 20D dollar volume', rate(data.dollar_volume_accel_5_20)],
+    ['Base status', data.base_status ?? '—', data.base_status && data.base_status !== 'none' ? `${count(data.base_duration_days)} sessions · ${rate(data.base_depth_pct, 2, false)} deep` : ''],
     ['20D OBV change', compact(data.obv_slope_20d)], ['20D up days at 2× volume', count(data.high_volume_up_2x_20d)],
     ['20D down days at 2× volume', count(data.high_volume_down_2x_20d)],
     ['20/50/200D alignment', data.ma_aligned == null ? '—' : data.ma_aligned ? 'Bullish' : 'Mixed'],

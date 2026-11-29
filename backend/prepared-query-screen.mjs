@@ -11,6 +11,10 @@ export const PREPARED_QUERY_FIELDS = [
   'udv_state_50d', 'rsScore', 'rsRank', 'rsPercentile', 'velocity4w', 'velocity12w', 'rankChange4w', 'rankChange12w', 'industryRS',
   'industryBreadth', 'industryVelocity', 'above_20d', 'above_50d', 'above_100d', 'above_200d', 'new_high_20d', 'new_low_20d', 'new_high_252d',
   'new_low_252d', 'ma_50_above_200', 'ma_rising_50', 'ma_rising_200', 'ma_aligned', 'obv_slope', 'marketCapBucket',
+  'gap', 'gap_up', 'gap_down', 'adr_20d', 'adv_5d', 'dollar_volume_accel_5_20', 'high_10d', 'low_10d', 'base_depth_10d',
+  'high_20d', 'low_20d', 'base_depth_20d', 'high_50d', 'low_50d', 'base_depth_50d', 'base_status', 'base_high_price',
+  'base_high_date', 'base_low_price', 'base_low_date', 'base_depth_pct', 'base_duration_days', 'days_since_base_low',
+  'pct_from_base_high', 'is_breaking_out', 'base_count_success_6m', 'base_count_failed_6m',
 ];
 const fields = new Set(PREPARED_QUERY_FIELDS);
 const keys = ['preparationMode', 'dateMode', 'context', 'filter', 'sort', 'columns', 'search', 'includeUntraded'];
@@ -48,7 +52,8 @@ export function isPreparedQueryScreen(definition) {
   for (const [pattern, builtIn] of [
     [/\breturn_(\d+)d\b/g, DEFAULT_WINDOWS],
     [/\b(?:ema|sma|vs_(?:ema|sma)|slope_(?:ema|sma)|above)_(\d+)d\b/g, AVERAGES],
-    [/\b(?:obv_slope|udv|rvol|adv|avg_volume|float_turnover|up_volume)_(\d+)d\b/g, [1, 10, 20, 50, 100]],
+    // adv_5d is always prepared; other five-session volume fields still require a volume window.
+    [/\b(?:obv_slope|udv|rvol|adv(?!_5d\b)|avg_volume|float_turnover|up_volume)_(\d+)d\b/g, [1, 10, 20, 50, 100]],
   ]) if ([...source.matchAll(pattern)].some(([, period]) => !builtIn.includes(Number(period)))) return false;
   return true;
 }

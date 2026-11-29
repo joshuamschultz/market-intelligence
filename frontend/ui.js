@@ -244,6 +244,13 @@ const baseFields = [
   ['accumulation_2x_20d', '20D net 2× volume days', 'integer'], ['obv_slope_20d', '20D OBV change', 'compact'],
   ['industryEmerging', 'Emerging industry', 'bool'], ['volumeDemandImproving', 'Improving volume demand', 'bool'],
   ['udvChange4w', '4W U/D ratio change', 'signed'], ['upVolumeShareChange4w', '4W up-volume share change', 'rate'],
+  ['gap_up', 'Gap up over 2%', 'bool'], ['gap_down', 'Gap down over 2%', 'bool'], ['adr_20d', 'Average daily range 20D', 'rate'],
+  ['adv_5d', 'Avg dollar volume 5D', 'compactMoney'], ['dollar_volume_accel_5_20', '5D vs 20D dollar volume', 'rate'],
+  ['base_status', 'Base status'], ['is_breaking_out', 'Breaking out from base', 'bool'], ['base_high_price', 'Base peak close', 'money'],
+  ['base_high_date', 'Base peak date', 'date'], ['base_low_price', 'Base low', 'money'], ['base_low_date', 'Base low date', 'date'],
+  ['base_depth_pct', 'Base depth', 'rate'], ['base_duration_days', 'Base sessions', 'integer'],
+  ['days_since_base_low', 'Sessions since base low', 'integer'], ['pct_from_base_high', 'From base peak', 'rate'],
+  ['base_count_success_6m', 'Base breakouts 126D', 'integer'], ['base_count_failed_6m', 'Failed bases 126D', 'integer'],
 ];
 for (const weeks of [4, 8, 12]) {
   baseFields.push([`topDecileWeeks${weeks}w`, `Top-decile weeks in ${weeks}W`, 'integer'],
@@ -256,6 +263,8 @@ for (const days of [10, 20, 50, 100, 150, 200]) {
 }
 for (const band of [1, 5, 10, 20]) baseFields.push([`enteredTop${band}`, `Entered top ${band}% RS`, 'bool']);
 for (const days of [20, 50, 100, 252]) baseFields.push([`new_high_${days}d`, `New ${days}D high`, 'bool'], [`new_low_${days}d`, `New ${days}D low`, 'bool']);
+for (const days of [10, 20, 50]) baseFields.push([`high_${days}d`, `${days}D high`, 'money'], [`low_${days}d`, `${days}D low`, 'money'],
+  [`base_depth_${days}d`, `${days}D range depth`, 'rate']);
 export const fields = new Map(baseFields.map(([id, label, format = 'text']) => [id, { id, label, format }]));
 const rangeFieldPattern = /^range_(distance|since|age)_(high|low)_(\d+)d$/;
 export const rangeFieldId = (metric, side, days) => `range_${metric}_${side}_${days}d`;

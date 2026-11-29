@@ -177,6 +177,29 @@ test('ticker sections switch locally and expose prepared values, dated fundament
   assert.deepEqual(calls.slice(1), [noteRequest]);
 });
 
+test('ticker price section shows the base tracker, range and dollar-volume acceleration fields', async (t) => {
+  const { env } = setup(t, () => ({ symbol: 'ARCT', name: 'Arctic', securityId, date, dataVersion: 19, chartBars: chartBars(), close: 101,
+    traded: true, base_status: 'breakout', is_breaking_out: true, base_high_price: 100, base_high_date: '2025-05-13', base_low_price: 90,
+    base_depth_pct: 0.1, base_duration_days: 12, pct_from_base_high: 0.01, base_count_success_6m: 1, base_count_failed_6m: 0,
+    adr_20d: 0.035, dollar_volume_accel_5_20: 0.6, high_20d: 104, low_20d: 88, base_depth_20d: 16 / 104, gap: 0.03, gap_up: true }));
+  const { render } = await import('../frontend/ticker.js');
+  await render(env);
+  const value = (field) => env.main.querySelector(`[data-metric="${field}"] strong`)?.textContent;
+  const section = env.main.querySelector('[data-metric="base_status"]').closest('[data-stock-section]');
+  assert.equal(section.dataset.stockSection, 'price');
+  assert.match(section.textContent, /Base and range/);
+  assert.equal(value('base_status'), 'breakout');
+  assert.equal(value('is_breaking_out'), 'Yes');
+  assert.equal(value('base_high_date'), 'May 13, 2025');
+  assert.equal(value('base_duration_days'), '12');
+  assert.match(value('base_depth_pct'), /10\.00%/);
+  assert.match(value('adr_20d'), /3\.50%/);
+  assert.match(value('dollar_volume_accel_5_20'), /60\.00%/);
+  assert.match(value('high_20d'), /104/);
+  assert.equal(value('base_low_date'), '—');
+  assert.equal(value('gap_up'), 'Yes');
+});
+
 test('ticker dashboard shows unavailable historical preparation without re-querying a newer session', async (t) => {
   const { env, calls } = setup(t, () => ({
     pendingOnly: true, date, materialization: { preparationState: 'unregistered' },

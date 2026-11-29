@@ -77,7 +77,9 @@ function fixture(t) {
   const stocks = ['ALFA', 'BETA', 'GAMA'].map((symbol, index) => ({ securityId: `fixture:${symbol}`, symbol,
     name: `${symbol} Fixture`, exchange: 'NYSE', type: 'common', traded: true, close: 60 + index,
     rsRank: index + 1, rsPercentile: 100 - 25 * index, return_63d: [-0.3, -0.4, 0.25][index],
-    sector: 'Energy', industry: 'Energy equipment', sectorId: 'sector:Energy', industryId: 'industry:E' }));
+    sector: 'Energy', industry: 'Energy equipment', sectorId: 'sector:Energy', industryId: 'industry:E',
+    base_status: ['breakout', 'basing', 'none'][index], is_breaking_out: index === 0, adr_20d: [0.05, 0.03, null][index],
+    base_high_date: dates.at(-12), base_depth_pct: [0.12, 0.2, null][index] }));
   const snapshot = (date, index) => ({ date, dataVersion: version, calculationVersion: CALCULATION_VERSION, universe: point.universe,
     model: point.model, benchmark: 'SPY', basis: 'reconstructed', classificationSystem: 'provider',
     referenceMode: date === anchor ? 'latest' : 'as-of', referenceDate: date, coverage, breadth: breadth(index), groups, stocks,
@@ -109,6 +111,21 @@ function fixture(t) {
   const research = createResearchEngine(db);
   return { db, version, proof, watchlist, chartbook, engine, point, run: (name, input, caller = principal) => invokeResearchTool(research, caller, name, input) };
 }
+
+test('base and range fields are readable, screenable and defined in the research dictionary', async (t) => {
+  const { run } = fixture(t);
+  const pick = async (filters) => (await run('screen_stocks', { fields: ['base_status', 'adr_20d'], filters })).rows.map(({ symbol }) => symbol);
+  assert.deepEqual(await pick([{ field: 'base_status', op: 'eq', value: 'breakout' }]), ['ALFA']);
+  assert.deepEqual(await pick([{ field: 'is_breaking_out', op: 'true' }]), ['ALFA']);
+  assert.deepEqual(await pick([{ field: 'adr_20d', op: 'gt', value: 0.04 }]), ['ALFA']);
+  assert.deepEqual(await pick([{ field: 'base_status', op: 'in', value: ['breakout', 'basing'] }, { field: 'base_depth_pct', op: 'lte', value: 0.15 }]), ['ALFA']);
+  const screened = await run('screen_stocks', { fields: ['base_status', 'base_high_date', 'adr_20d'], filters: [{ field: 'is_breaking_out', op: 'true' }] });
+  assert.deepEqual(screened.data.units, { base_status: 'native', base_high_date: 'ISO date', adr_20d: 'fraction' });
+  const read = await run('read_stock', { security: 'BETA', fields: ['base_status', 'is_breaking_out', 'base_depth_pct', 'gap'] });
+  assert.deepEqual(read.data.fields, { base_status: 'basing', is_breaking_out: false, base_depth_pct: 0.2, gap: null });
+  const dictionary = await run('describe_research', { q: 'base_status' });
+  assert.match(dictionary.rows.find(({ key }) => key === 'base_status').definition, /2\.5% below the running peak close/);
+});
 
 test('quarterly downside study uses the exact current reading and retains all matches and outcome states', async (t) => {
   const { db, version, proof, run } = fixture(t);

@@ -672,7 +672,7 @@ export function screenDataNeeds(body) {
   const definitions = [
     ['windows', /\breturn_(\d+)d\b/g, DEFAULT_WINDOWS],
     ['averages', /\b(?:ema|sma|vs_(?:ema|sma)|slope_(?:ema|sma)|above)_(\d+)d\b/g, AVERAGES],
-    ['volumeWindows', /\b(?:obv_slope|udv|rvol|adv|avg_volume|float_turnover|up_volume)_(\d+)d\b/g, [1, 10, 20, 50, 100]],
+    ['volumeWindows', /\b(?:obv_slope|udv|rvol|adv(?!_5d\b)|avg_volume|float_turnover|up_volume)_(\d+)d\b/g, [1, 10, 20, 50, 100]],
   ];
   return {
     ...(/\bdistance_(?:all_time|loaded_history)_high\b/.test(source) ? { includeAllTimeHigh: true } : {}),

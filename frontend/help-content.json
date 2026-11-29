@@ -374,6 +374,30 @@
             {
               "term": "52-week window",
               "text": "252 trading sessions. A window can be unavailable until its required comparable history is prepared and source-safe."
+            },
+            {
+              "term": "Average daily range (ADR)",
+              "text": "Mean intraday range over the latest 20 comparable sessions, including the selected session.",
+              "formula": "mean(high / low − 1)"
+            },
+            {
+              "term": "Rolling range depth",
+              "text": "Depth of the 10, 20 or 50-session trading range, from that window's highest intraday high to its lowest intraday low.",
+              "formula": "(rolling high − rolling low) / rolling high"
+            },
+            {
+              "term": "Dollar-volume acceleration",
+              "text": "Recent 5-session average dollar volume compared with the 20-session average.",
+              "formula": "adv 5D / adv 20D − 1"
+            },
+            {
+              "term": "Base status",
+              "text": "A walk through daily bars. A close more than 2.5% below the running peak close opens a base. A later close above that peak is a breakout; an intraday low more than 40% below the peak is a failure, and the peak restarts at that close. On breakout and failure sessions the base fields describe the base that just resolved. The walk starts on a fixed date grid about two years back, so the same session always gives the same reading.",
+              "formula": "depth = (peak close − lowest low) / peak close"
+            },
+            {
+              "term": "Base breakouts and failed bases (126D)",
+              "text": "Breakouts and failures of bases that lasted at least 10 sessions, resolved within the latest 126 sessions."
             }
           ]
         },

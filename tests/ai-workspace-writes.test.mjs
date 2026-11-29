@@ -140,7 +140,7 @@ test('REST workspace writes require explicit permission and atomically bind scop
   assert.equal(db.prepare('SELECT count(*) AS n FROM research_workspace_creations').get().n, 4);
   assert.equal(db.prepare('SELECT count(*) AS n FROM jobs').get().n, 0);
   assert.equal(dataVersion(db), version);
-  assert.equal(CALCULATION_VERSION, '2-081799bad3bf');
+  assert.equal(CALCULATION_VERSION, '2-934fc36f1b13');
 });
 
 test('REST reevaluates permission and revocation after a slow request body arrives', async (t) => {

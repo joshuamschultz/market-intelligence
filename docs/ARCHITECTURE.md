@@ -20,6 +20,25 @@ The engine computes security-level measures from dated prices and aggregates bre
 
 High/low screen metrics include percent distance from rolling extremes, strict session counts since crossing the prior rolling high/low, and age of the current extreme as separate values. Equal highs/lows do not reset the strict-crossing clock. Example age filters include 30 sessions since a 20-session high or 250 since a 252-session low; those are filter values, not minimum-history rules. The window and prior-extreme event must be supported by contiguous, source-safe history; 52 weeks means 252 sessions. The ticker page uses a 126-session candle view and pins metrics to the selected date/model/data revision. Built-in Stockbee-style presets are fixed at 4%/1D, 25%/63D, 25% or 50%/20D, and 13%/34D. Custom rolling controls are separate and collapsed by default; no proprietary formula is represented as verified.
 
+### Base and range screening fields
+
+These per-stock fields come from `stockTechnicals` in `backend/metrics.mjs`. They use daily split-adjusted bars only; rates are fractions (0.15 = 15%). Windows include the measured session and need comparable bars (traded, no unverified split after the first bar), or the value is null. All are in `PREPARED_QUERY_FIELDS`, so screens, `screen_stocks` and `read_stock` accept them.
+
+- `gap`, `gap_up`, `gap_down`: open divided by the prior comparable close, minus one; up/down mean above 2% / below −2%.
+- `adr_20d`: mean of `high / low − 1` over the latest 20 sessions.
+- `adv_5d`: mean dollar volume over the latest 5 sessions, with the same validity rule as `adv_20d`. It is always prepared and does not add a five-session volume window. `dollar_volume_accel_5_20 = adv_5d / adv_20d − 1`.
+- `high_{n}d`, `low_{n}d` for n = 10, 20, 50: highest intraday high and lowest intraday low over the latest n sessions. `base_depth_{n}d = (high_{n}d − low_{n}d) / high_{n}d`.
+
+The base tracker walks bars in date order. Constants are exported from `metrics.mjs`: `BASE_NOISE_PCT = 0.025`, `BASE_MIN_DURATION = 10` sessions, `BASE_MAX_DEPTH = 0.40`, `BASE_COUNT_WINDOW = 126` sessions, `BASE_HORIZON = 504` and `BASE_ANCHOR_STEP = 63` weekdays. The peak and the breakout trigger use the close; the base low and depth use the intraday low. For each valid bar:
+
+1. A close above the running peak (or no peak yet) resolves an open base as a breakout. If the base lasted at least `BASE_MIN_DURATION` sessions from the peak, a success is counted on that session. The peak then restarts at this close with no base.
+2. Otherwise a close at or below `peak × (1 − BASE_NOISE_PCT)` opens or continues a base and updates the lowest intraday low. If `(peak − low) / peak > BASE_MAX_DEPTH`, the base fails (counted when it lasted at least `BASE_MIN_DURATION` sessions) and the peak restarts at this close.
+3. A close within the noise band holds the state.
+
+`base_status` is `breakout` or `failed` on a resolution session, `basing` when a base is open after the session, and `none` otherwise. On a resolution session, `base_high_price`/`_date`, `base_low_price`/`_date`, `base_depth_pct`, `base_duration_days` (sessions from the peak), `days_since_base_low` and `pct_from_base_high` describe the base that just resolved; on other sessions they describe the current state. `is_breaking_out` is true only on a breakout session. `base_count_success_6m` and `base_count_failed_6m` count events in the latest `BASE_COUNT_WINDOW` sessions. Untraded or missing sessions are skipped and hold the state; an unverified split restarts it because earlier prices are not comparable. An untraded measured session has null base fields.
+
+Determinism: the walk starts at the first bar on or after a grid weekday. The grid has a point every `BASE_ANCHOR_STEP` weekdays, and the walk uses the latest point at least `BASE_HORIZON` weekdays before the measured date (504 to 566 weekdays, about 2 to 2.25 years). The start depends only on dates, never on how much history a caller loads. Engine views cover at least 1,015 calendar days (the 200-session average warmup), which is more than the longest walk of about 793 calendar days, so full, incremental and sharded preparation give the same reading. Shorter listings start at their first bar. The indexed path caches one walk per grid cell, so all dates in a cell share one pass.
+
 The NYSE summation is a ratio-adjusted observed common-stock breadth proxy. It requires at least 20 traded issues and 80% comparable coverage; a missing/invalid session resets its 80-session warmup and 10/20-session averages. It is not the published all-issues NYSI: source symbol probes returned 404, and the UI labels the series as a proxy. Observed health can describe available coverage, while strict health applies its explicit coverage gate and withholds scores below that threshold. Nasdaq classification is a current reference; SEC/SIC as-of data supplies the available historical industry context.
 
 ## Data flow

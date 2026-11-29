@@ -24,7 +24,6 @@ const extraFields = [
   ['topDecile', 'Top-decile RS', 'bool'],
   ['highVolumeMove', 'High-volume move (≥ 1.5×)'],
   ['sectorRelativeReturn', '1M return vs sector', 'rate'],
-  ['gap_up', 'Gap up over 2%', 'bool'], ['gap_down', 'Gap down over 2%', 'bool'],
   ['streak', 'Consecutive up / down days', 'signed'],
   ['high_252d', '52W high', 'money'], ['low_252d', '52W low', 'money'],
   ['loadedHistoryHigh', 'Loaded-history high', 'money'], ['allTimeHigh', 'Verified listing high', 'money'],
@@ -268,6 +267,11 @@ export async function render(env) {
           ...[20, 50, 100, 252].flatMap((n) => [`new_high_${n}d`, `new_low_${n}d`]),
         ], row), { collapse: true }))}
         ${section('price', priceRanges(row))}
+        ${section('price', metricPanel('Base and range', metrics([
+          'base_status', 'is_breaking_out', 'base_high_price', 'base_high_date', 'base_low_price', 'base_low_date', 'base_depth_pct',
+          'base_duration_days', 'days_since_base_low', 'pct_from_base_high', 'base_count_success_6m', 'base_count_failed_6m',
+          'adr_20d', 'adv_5d', 'dollar_volume_accel_5_20', ...[10, 20, 50].flatMap((n) => [`high_${n}d`, `low_${n}d`, `base_depth_${n}d`]),
+        ], row), { description: 'A close 2.5% below the peak close opens a base. A close above that peak breaks out; a low 40% below it fails. On those sessions the values describe the base that resolved.' }))}
         ${section('price', metricPanel('Relative strength and persistence', metrics([
           'rsRank', 'rsPercentile', 'rsScore', 'rsStatus', 'lifecycle', 'rsScoreChange', 'rsAcceleration',
           ...[1, 4, 12].flatMap((n) => [`velocity${n}w`, `rankChange${n}w`]),
