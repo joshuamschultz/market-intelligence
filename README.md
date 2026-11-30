@@ -382,7 +382,7 @@ Source package version: **0.3.4**. Use `/api/v1/build` or `data/active-release.j
 
 | Area | Status | Notes |
 | :--- | :---: | :--- |
-| Five-year history (1,260 sessions) | ✅ | Published |
+| Five-year history (1,260 sessions) | ✅ | Follows the latest verified session: the daily update appends each session; a cold rebuild targets the current revision only when no reusable archive exists |
 | NYSE summation sessions | ✅ | Published |
 | SEC industry groups (68) with velocity | ✅ | Ready |
 | Daily ordered catch-up | 🟡 | Tested on synthetic data; no live provider day observed yet |

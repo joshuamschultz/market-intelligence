@@ -104,21 +104,36 @@ node scripts/apply-verified-correction.mjs scripts/corrections/FILE.json --apply
 
 Never infer splits or other adjustment factors from price discontinuities alone. Keep unresolved price windows quarantined until an independently verified complete series is available.
 
-The last fully verified caches are data version 18,911 / calculation version `2-be44dec1f429`, benchmark SPY: SEC/as-of history spans 2,990 market sessions with 2,990 daily and 621 weekly rank dates; Nasdaq/latest standard and Monitor and SEC/as-of standard caches cover 315 sessions; all three models' current and ATH velocity snapshots were warm. The newer v18,914 import has an initial preparation pass queued, so none of those cache counts certify readiness for v18,914. The prior v18,905 / `2-45c72c3cdb9b` derived archive is an older verified recovery bundle. Check v18,914 readiness with explicit context arguments:
+### Five-year (full) analysis follows the latest data
+
+The five-year analysis has no fixed date or data version. It always targets the latest verified session:
+
+- **Daily (normal case).** After each verified daily publication, the scheduled `production-precompute` job appends that one session to the full analysis. It builds on the newest verified parent: a published five-year archive or an earlier daily receipt for the previous session, under the same calculation version. `/api/v1/data/status` reports `analysisReadiness.state: ready` with the new date and data version when this succeeds.
+- **Cold rebuild (only when needed).** When no reusable parent exists, readiness reports `verified_baseline_required`. This happens after a calculation-version change, when no five-year archive exists, or after a gap in the daily chain. Run the five-year build:
 
 ```sh
-npm run materialize -- status --classification nasdaq --reference latest --benchmark SPY --data-version 18914 --limit 315
-npm run materialize -- status --classification nasdaq --reference latest --benchmark SPY --data-version 18914 --limit 315 --metrics up_13pct_34d,down_13pct_34d
-npm run materialize -- status --classification sec-sic --reference as-of --benchmark SPY --data-version 18914 --limit 315
-npm run materialize -- workspace --classification nasdaq --reference latest --benchmark SPY --data-version 18914 --all-models --daily-tail 1
+node scripts/run-fiveyear-build.mjs --source data/market.sqlite --output-root data/performance-wave-1
+```
+
+The runner reads the target from the warehouse when it starts. The data version is the warehouse's current revision. The anchor (`--to`) is the latest session that revision published through daily verification (`daily_publications`). If the current revision has no verified daily publication yet, the runner stops and tells you to wait for the daily update. To repeat an earlier run exactly, pass `--version N --to YYYY-MM-DD`. The runner still refuses to start, and stops the build, if the warehouse revision is not the pinned one or advances during the build. The resolved `dataVersion` and `to` are stored on the `optimized-five-year` job. The acceptance check rejects a benchmark report whose revision, source pin, or last session differs from them. After the job reaches `awaiting_publication`, publish the archive with `scripts/publish-preparation.mjs`. The next daily update then appends to it.
+
+The 18,914 / Nov 20 values below are a record of past runs, not the current target. Use `/api/v1/data/status` (`dataVersion`, `latestDate`) for current values in the commands that follow.
+
+The last fully verified caches are data version 18,911 / calculation version `2-be44dec1f429`, benchmark SPY: SEC/as-of history spans 2,990 market sessions with 2,990 daily and 621 weekly rank dates; Nasdaq/latest standard and Monitor and SEC/as-of standard caches cover 315 sessions; all three models' current and ATH velocity snapshots were warm. The newer v18,914 import has an initial preparation pass queued, so none of those cache counts certify readiness for v18,914. The prior v18,905 / `2-45c72c3cdb9b` derived archive is an older verified recovery bundle. Check readiness for a revision with explicit context arguments. Replace `$VERSION` with the current `dataVersion` from `/api/v1/data/status`:
+
+```sh
+npm run materialize -- status --classification nasdaq --reference latest --benchmark SPY --data-version $VERSION --limit 315
+npm run materialize -- status --classification nasdaq --reference latest --benchmark SPY --data-version $VERSION --limit 315 --metrics up_13pct_34d,down_13pct_34d
+npm run materialize -- status --classification sec-sic --reference as-of --benchmark SPY --data-version $VERSION --limit 315
+npm run materialize -- workspace --classification nasdaq --reference latest --benchmark SPY --data-version $VERSION --all-models --daily-tail 1
 ```
 
 Only five original sample securities are present in the earliest ~2015–2016 period; broad market capture begins 2016-11. Thus, even a complete date archive does not represent a whole-market universe for the earliest years. Check current full-period status with these explicit historical selectors. The CLI default classification is `provider`, so omitting `--classification` selects a different context:
 
 ```sh
-npm run materialize -- status --classification sec-sic --reference as-of --benchmark SPY --data-version 18914 --limit 7560
-npm run materialize -- status --classification sec-sic --reference as-of --benchmark SPY --model composite --data-version 18914 --limit 7560 --ranks
-npm run materialize -- status --classification sec-sic --reference as-of --benchmark SPY --model composite --data-version 18914 --limit 7560 --cadence weekly --ranks
+npm run materialize -- status --classification sec-sic --reference as-of --benchmark SPY --data-version $VERSION --limit 7560
+npm run materialize -- status --classification sec-sic --reference as-of --benchmark SPY --model composite --data-version $VERSION --limit 7560 --ranks
+npm run materialize -- status --classification sec-sic --reference as-of --benchmark SPY --model composite --data-version $VERSION --limit 7560 --cadence weekly --ranks
 ```
 
 If status reports missing history after a source update, and no matching materialization job is already running, rebuild the requested context:
@@ -128,12 +143,12 @@ npm run materialize -- write --from YYYY-MM-DD --to YYYY-MM-DD --limit 7560 --fo
 npm run materialize -- status
 ```
 
-This CLI materializes breadth/history by default. Use `--with-ranks` to calculate breadth and ranks in one pass, or `--ranks` to produce only the rank archive. `status` verifies the selected context. Custom monitor metrics use comma-separated `--metrics`:
+This CLI materializes breadth/history by default. Use `--with-ranks` to calculate breadth and ranks in one pass, or `--ranks` to produce only the rank archive. `status` verifies the selected context. Custom monitor metrics use comma-separated `--metrics`. `$LATEST_DATE` is the current `latestDate`:
 
 ```sh
-npm run materialize -- write --from 2015-01-02 --to 2026-11-20 --limit 7560 --with-ranks --classification sec-sic --reference as-of --benchmark SPY --data-version 18914
-npm run materialize -- status --from 2015-01-02 --to 2026-11-20 --limit 7560 --with-ranks --classification sec-sic --reference as-of --benchmark SPY --data-version 18914
-npm run materialize -- write --classification nasdaq --reference latest --benchmark SPY --data-version 18914 --limit 315 --metrics up_13pct_34d,down_13pct_34d
+npm run materialize -- write --from 2015-01-02 --to $LATEST_DATE --limit 7560 --with-ranks --classification sec-sic --reference as-of --benchmark SPY --data-version $VERSION
+npm run materialize -- status --from 2015-01-02 --to $LATEST_DATE --limit 7560 --with-ranks --classification sec-sic --reference as-of --benchmark SPY --data-version $VERSION
+npm run materialize -- write --classification nasdaq --reference latest --benchmark SPY --data-version $VERSION --limit 315 --metrics up_13pct_34d,down_13pct_34d
 ```
 
 Explicit materialization/bootstrap requests queue pinned jobs and return status/progress/missing dates. Analytical GET requests remain read-only: they return prepared data or readiness information without queueing a heavy calculation. The UI polls an explicitly queued job and reloads after completion. Workspace precompute stores recent daily metrics plus 13 canonical weekly/current dates per model. The `--with-ranks` mode keeps rank and breadth calculations together and reduces repeated history work. The prior provisional cache was exported to a reversible, checksum-verified gzip bundle and retired; a second v18,905 / `2-45c72c3cdb9b` derived slice was also exported and verified (856 MB) before retirement. Both preserved raw captures and saved research data. These are recovery artifacts, not current materialized results. The previous v18,911 workspaces, 315-date standard/Monitor/SEC caches, and 2,990-date history were complete under `2-be44dec1f429`. The v18,914 preparation pass is still underway; check its exact job and context status before relying on results. Earliest broad-market coverage remains limited as described above. Use `status` with exact context and calculation version before relying on a series.

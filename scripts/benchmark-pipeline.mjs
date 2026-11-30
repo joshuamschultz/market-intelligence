@@ -6,7 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { preparationDependencies, preparationSeedKey, prepareBatchedSnapshots } from '../backend/batch-preparation.mjs';
-import { expectedSessions, shiftDate } from '../backend/calendar.mjs';
+import { expectedSessions, latestFinalizableSession, shiftDate } from '../backend/calendar.mjs';
 import { dataVersion, importDataset, listWorkspace, openDatabase, CALCULATION_VERSION } from '../backend/database.mjs';
 import { createEngine } from '../backend/engine.mjs';
 import { createMaterializedHistoryWriter } from '../backend/materialization.mjs';
@@ -89,7 +89,7 @@ async function sealArchive() {
 
 function makeFixture(filename = ':memory:') {
   const stockCount = integer(options.securities, 96, 4, 1000);
-  const dates = expectedSessions('1990-01-02', '2026-11-20').slice(-(sessionsRequested + 461));
+  const dates = expectedSessions('1990-01-02', options.to ?? latestFinalizableSession()).slice(-(sessionsRequested + 461));
   const tickers = ['SPY', 'VTI', ...Array.from({ length: stockCount - 2 }, (_, index) => `PIPE${index}`)];
   const securities = tickers.map((symbol, i) => ({ id: `fixture:${symbol}`, symbol, name: `${symbol} benchmark fixture`,
     exchange: i % 3 === 0 ? 'NYSE' : 'NASDAQ', type: i < 2 ? 'etf' : 'common', listingDate: dates[0], knownAt: dates[0] }));

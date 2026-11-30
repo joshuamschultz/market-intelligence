@@ -2,7 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { expectedSessions } from '../backend/calendar.mjs';
+import { expectedSessions, latestFinalizableSession } from '../backend/calendar.mjs';
 import { importDataset, openDatabase } from '../backend/database.mjs';
 import { createEngine, UNIVERSES } from '../backend/engine.mjs';
 
@@ -18,7 +18,7 @@ if (!Number.isInteger(stockCount) || stockCount < 2 || stockCount > 256
 }
 
 function syntheticSample() {
-  const dates = expectedSessions('2023-01-03', '2026-11-20').slice(-(sessionCount + 460));
+  const dates = expectedSessions('2023-01-03', latestFinalizableSession()).slice(-(sessionCount + 460));
   const securities = Array.from({ length: stockCount }, (_, index) => ({
     id: `stock-${index}`, symbol: `BENCH${index}`, name: `Benchmark security ${index}`, listingDate: dates[0],
     type: index === 0 ? 'etf' : 'common', exchange: index % 4 === 0 ? 'NYSE' : 'NASDAQ', knownAt: dates[0],

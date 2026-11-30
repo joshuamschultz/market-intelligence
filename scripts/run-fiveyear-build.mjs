@@ -5,11 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { CALCULATION_VERSION, createJob, dataVersion, updateJob } from '../backend/database.mjs';
+import { isMarketSession } from '../backend/calendar.mjs';
+import { CALCULATION_VERSION, createJob, dataVersion, isoDate, updateJob } from '../backend/database.mjs';
 
 export const fiveYearJobType = 'optimized-five-year';
-const sourceVersion = 18914;
-const anchor = '2026-11-20';
 const sessions = 1260;
 const gib = 2 ** 30;
 const availableSpace = (directory) => {
@@ -18,8 +17,25 @@ const availableSpace = (directory) => {
 };
 const benchmark = fileURLToPath(new URL('./benchmark-pipeline.mjs', import.meta.url));
 
-export function fiveYearArguments(source, output) {
-  return [benchmark, '--source', source, '--output', output, '--version', String(sourceVersion), '--to', anchor,
+// The build target follows the warehouse: the current data revision and the latest session that revision
+// published after daily verification. Explicit --version/--to values reproduce an earlier run.
+export function resolveFiveYearTarget(db, { version, to } = {}) {
+  if (version != null && (!/^\d+$/.test(String(version)) || !(Number(version) > 0))) {
+    throw new Error(`Choose a positive whole data version, not ${version}.`);
+  }
+  if (to != null && (!isoDate(to) || !isMarketSession(to))) throw new Error(`Choose a market session date (YYYY-MM-DD), not ${to}.`);
+  const target = version == null ? dataVersion(db) : Number(version);
+  if (to != null) return { version: target, to };
+  const published = db.prepare(`SELECT date FROM daily_publications WHERE data_version=?
+    ORDER BY date DESC LIMIT 1`).get(target)?.date;
+  if (!published) {
+    throw new Error(`Data version ${target} has no verified daily publication. Wait for the daily update to publish it, or pass --version and --to.`);
+  }
+  return { version: target, to: published };
+}
+
+export function fiveYearArguments(source, output, { version, to }) {
+  return [benchmark, '--source', source, '--output', output, '--version', String(version), '--to', to,
     '--sessions', String(sessions), '--scope', 'all', '--workers', '16', '--chunk-size', '48', '--worker-heap-mib', '4096',
     '--seed-mode', 'local', '--calibration', 'full', '--five-year-gate', '--boundary-oracle', '--full-readback', '--progress',
     '--max-output-gib', '36', '--max-pending-gib', '32'];
@@ -54,7 +70,7 @@ function savedProgress(line) {
   return null;
 }
 
-async function runBenchmark({ source, output, report, log, signal, onProgress, spawnProcess }) {
+async function runBenchmark({ source, output, report, log, dataVersion: version, to, signal, onProgress, spawnProcess }) {
   signal.throwIfAborted();
   const stdout = openSync(report, 'wx', 0o600);
   let stderr;
@@ -62,7 +78,7 @@ async function runBenchmark({ source, output, report, log, signal, onProgress, s
     stderr = openSync(log, 'wx', 0o600);
     const env = { ...process.env };
     delete env.NODE_OPTIONS;
-    const child = spawnProcess(process.execPath, fiveYearArguments(source, output), { env, stdio: ['ignore', stdout, 'pipe'] });
+    const child = spawnProcess(process.execPath, fiveYearArguments(source, output, { version, to }), { env, stdio: ['ignore', stdout, 'pipe'] });
     let pending = '';
     let lastError;
     let childError;
@@ -110,7 +126,7 @@ async function runBenchmark({ source, output, report, log, signal, onProgress, s
   }
 }
 
-function verifyBuildReport(reportPath, output) {
+function verifyBuildReport(reportPath, output, { version: sourceVersion, to: anchor }) {
   const report = JSON.parse(readFileSync(reportPath, 'utf8'));
   const stage = report.stages?.[0];
   const verified = stage?.verified;
@@ -138,7 +154,7 @@ function verifyBuildReport(reportPath, output) {
 }
 
 export async function runFiveYearBuild({
-  source = 'data/market.sqlite', outputRoot = 'data/performance-wave-1', signal = new AbortController().signal,
+  source = 'data/market.sqlite', outputRoot = 'data/performance-wave-1', version, to, signal = new AbortController().signal,
   freeBytes = availableSpace, pollMs = 15_000, drainTimeoutMs = 300_000, spawnProcess = spawn, onRegistered = () => {},
 } = {}) {
   const required = 40 * gib;
@@ -154,21 +170,24 @@ export async function runFiveYearBuild({
   let info;
   let lastProgress;
   let began;
+  let target;
   const setStatus = (status, progress, extra, error = null) =>
     updateJob(db, job.id, status, progress, { ...info, heartbeatAt: new Date().toISOString(), ...extra }, error);
   try {
     db.exec('PRAGMA busy_timeout=5000');
     transaction(db, () => {
-      capacity(db, sourceVersion);
+      // Resolve once; the revision stays pinned for the whole build.
+      target = resolveFiveYearTarget(db, { version, to });
+      capacity(db, target.version);
       const prior = db.prepare(`SELECT id FROM jobs WHERE type=? AND
         ((status IN ('waiting_for_space','building') AND ${ownerAlive}) OR
           (status='awaiting_publication' AND json_extract(payload,'$.calculationVersion')=? AND json_extract(payload,'$.dataVersion')=?))
-        LIMIT 1`).get(fiveYearJobType, CALCULATION_VERSION, sourceVersion);
+        LIMIT 1`).get(fiveYearJobType, CALCULATION_VERSION, target.version);
       if (prior) throw new Error(`Five-year preparation already has an active or verified job: ${prior.id}`);
       mkdirSync(outputRoot, { recursive: true, mode: 0o700 });
       const directory = mkdtempSync(join(outputRoot, 'fiveyear-'));
       info = { directory, output: join(directory, 'derived.sqlite'), report: join(directory, 'benchmark.json'), log: join(directory, 'progress.log'),
-        requiredBytes: required, dataVersion: sourceVersion, calculationVersion: CALCULATION_VERSION, sessions };
+        requiredBytes: required, dataVersion: target.version, to: target.to, calculationVersion: CALCULATION_VERSION, sessions };
       job = createJob(db, fiveYearJobType, { label: 'Prepare five years of market analytics', ...info });
       setStatus('waiting_for_space', 0, { stage: 'waiting_for_space', availableBytes: freeBytes(directory) });
     });
@@ -176,11 +195,11 @@ export async function runFiveYearBuild({
     let drainStarted;
     while (true) {
       signal.throwIfAborted();
-      capacity(db, sourceVersion);
+      capacity(db, target.version);
       const availableBytes = freeBytes(info.directory);
       if (availableBytes >= required) {
         const acquired = transaction(db, () => {
-          capacity(db, sourceVersion);
+          capacity(db, target.version);
           if (db.prepare("SELECT 1 FROM jobs WHERE status='running' LIMIT 1").get()) return false;
           const name = `fiveyear_claim_${job.id.replaceAll('-', '')}`;
           db.exec(`CREATE TRIGGER ${name} BEFORE UPDATE OF status ON jobs
@@ -203,15 +222,15 @@ export async function runFiveYearBuild({
     began = Date.now();
     heartbeat = setInterval(() => {
       try {
-        capacity(db, sourceVersion);
+        capacity(db, target.version);
         setStatus('building', 1, { stage: lastProgress?.phase ?? 'starting', ...lastProgress,
           availableBytes: freeBytes(info.directory), wallElapsedMs: Date.now() - began });
       } catch (error) { monitor.abort(error); }
     }, pollMs);
     await runBenchmark({ source, ...info, spawnProcess, signal: AbortSignal.any([signal, monitor.signal]),
       onProgress: (progress) => { lastProgress = progress; } });
-    capacity(db, sourceVersion);
-    const verified = verifyBuildReport(info.report, info.output);
+    capacity(db, target.version);
+    const verified = verifyBuildReport(info.report, info.output, target);
     return setStatus('awaiting_publication', 97, verified);
   } catch (error) {
     const failure = signal.aborted ? signal.reason : error;
@@ -227,11 +246,13 @@ export async function runFiveYearBuild({
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  const { values } = parseArgs({ options: { source: { type: 'string' }, 'output-root': { type: 'string' } } });
+  const { values } = parseArgs({ options: { source: { type: 'string' }, 'output-root': { type: 'string' },
+    version: { type: 'string' }, to: { type: 'string' } } });
   const controller = new AbortController();
   for (const name of ['SIGTERM', 'SIGINT']) process.on(name, () => controller.abort(new Error(`Interrupted by ${name}.`)));
   try {
-    const result = await runFiveYearBuild({ source: values.source, outputRoot: values['output-root'], signal: controller.signal,
+    const result = await runFiveYearBuild({ source: values.source, outputRoot: values['output-root'],
+      version: values.version, to: values.to, signal: controller.signal,
       onRegistered: (job) => console.log(JSON.stringify(job)) });
     console.log(JSON.stringify({ id: result.id, status: result.status, ...result.result }));
   } catch (error) {
