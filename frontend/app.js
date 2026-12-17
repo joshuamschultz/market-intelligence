@@ -74,6 +74,23 @@ function routeFromUrl(hash = location.hash) {
   const state = Object.fromEntries(new URLSearchParams(query));
   return { page, state };
 }
+// A new tab opens the latest session even from a saved link; reloading the same tab keeps the date it showed.
+const tabOpenKey = 'market-intelligence.tab-open';
+const pinnedDateKeys = ['date', 'dataVersion', 'observedReferenceDate', 'journalDate', 'journalRevision'];
+function openNewTabAtLatest() {
+  try {
+    if (window.sessionStorage.getItem(tabOpenKey)) return;
+    window.sessionStorage.setItem(tabOpenKey, '1');
+  } catch {
+    return;
+  }
+  const [target, query] = location.hash.slice(1).split('?');
+  const params = new URLSearchParams(query);
+  if (!pinnedDateKeys.some((key) => params.has(key))) return;
+  for (const key of pinnedDateKeys) params.delete(key);
+  history.replaceState(history.state, '', `#${target}${params.size ? `?${params}` : ''}`);
+}
+openNewTabAtLatest();
 let route = routeFromUrl();
 
 function observeBuild(latest) {

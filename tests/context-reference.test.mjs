@@ -19,6 +19,7 @@ test('Ticker routes send the explicit reference cutoff, clear it on context chan
   });
   const { window } = dom;
   const { document } = window;
+  window.sessionStorage.setItem('market-intelligence.tab-open', '1'); // An already-open tab keeps its pinned route.
   window.sessionStorage.setItem('market-intelligence.analysis-revision', JSON.stringify({ dataVersion: 29, latestDate: pinnedDate }));
   const status = { latestDate, dataVersion: 57, calculationVersion: 'fixture', preparation: { total: 1, dataVersion: 55,
     contexts: [{ ...recipe, date: latestDate, observedReferenceDate: latestReference, stages: { current: 'complete', recent: 'complete' } }] } };

@@ -16,6 +16,7 @@ test('workspace search, route help, backdrop dismissal, and preparation preserve
   const dom = new JSDOM(html, { url: `${host}/#overview?${params}`, pretendToBeVisual: true });
   const { window } = dom;
   const { document } = window;
+  window.sessionStorage.setItem('market-intelligence.tab-open', '1'); // An already-open tab keeps its pinned route.
   if (!window.HTMLDialogElement.prototype.showModal) {
     window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     window.HTMLDialogElement.prototype.close = function () {
