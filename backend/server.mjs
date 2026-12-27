@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { bulkSessionStatus, CALCULATION_VERSION, dailyPublication, openDatabase } from './database.mjs';
@@ -15,6 +15,8 @@ import { runningRelease } from '../scripts/release.mjs';
 import { createResearchAccess, isResearchAuthorization } from './ai-access.mjs';
 import { createResearchHttp, researchRequestBytes } from './ai-mcp.mjs';
 import { createResearchEngine } from './ai-research.mjs';
+import { createSecGrowthReader } from './growth-filings.mjs';
+import { invokeResearchTool, parseGrowthFilingsInput } from './ai-tools.mjs';
 import { createResearchWorkspaceWriter } from './ai-workspace-writes.mjs';
 import { createMarketContext } from './market-context.mjs';
 import { EodhdProvider } from './provider.mjs';
@@ -135,7 +137,7 @@ export function createHandler({ service, token = '', host = '127.0.0.1', researc
     };
     const json = (status, body, headers = {}) => send(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers }, JSON.stringify(body));
     try {
-      const { pathname } = new URL(req.url, 'http://localhost');
+      const { pathname, searchParams } = new URL(req.url, 'http://localhost');
       const hostname = new URL(`http://${req.headers.host || 'localhost'}`).hostname;
       if (isLocal && !loopbackNames.has(hostname)) return json(403, { error: 'Use the local workspace address' });
       if (pathname === '/mcp' || pathname.startsWith('/research/v1/')) {
@@ -172,6 +174,23 @@ export function createHandler({ service, token = '', host = '127.0.0.1', researc
           if (id && req.method === 'PATCH') return json(200, access.update(id, await readBody(req, researchRequestBytes)));
           if (id && req.method === 'DELETE') return json(200, access.revoke(id));
           return json(405, { error: 'Research access method is unavailable' });
+        }
+        if (pathname === '/api/v1/growth-discovery' || pathname === '/api/v1/growth-discovery/filings') {
+          const filings = pathname.endsWith('/filings');
+          if (!(filings ? req.method === 'POST' : ['GET', 'HEAD'].includes(req.method))) {
+            return json(405, { error: 'Growth discovery method is unavailable' });
+          }
+          if (!research) return json(503, { error: 'Growth discovery is unavailable' });
+          const { date, asOf = date, limit, offset, view, healthModel: _healthModel, ...scope } = Object.fromEntries(searchParams);
+          const context = Object.fromEntries(Object.entries({ ...scope, ...(asOf && { asOf }) })
+            .map(([key, value]) => [key, ['dataVersion', 'universeVersion', 'modelVersion'].includes(key) ? Number(value) : value]));
+          if (filings) {
+            const body = await readBody(req, researchRequestBytes);
+            return json(200, await research.growthFilings(parseGrowthFilingsInput({ ...body, context })));
+          }
+          const input = { context, ...(view !== undefined && { view }),
+            ...(limit !== undefined && { limit: Number(limit) }), ...(offset !== undefined && { offset: Number(offset) }) };
+          return json(200, await invokeResearchTool(research, { scopes: ['research:read'] }, 'growth_discovery', input));
         }
         const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
         const outcome = await service.dispatch({ method: req.method === 'HEAD' ? 'GET' : req.method, url: req.url, body });
@@ -341,7 +360,9 @@ export function startServer() {
   if (researchDb !== db) researchDb.exec('PRAGMA busy_timeout=5000');
   const access = createResearchAccess({ filename: warehouse ? `${warehouse}.research-access.sqlite` : ':memory:' });
   const workspaceWriter = warehouse ? createResearchWorkspaceWriter(warehouse) : null;
-  const research = createResearchEngine(researchDb, { workspaceWriter, marketContext });
+  const research = createResearchEngine(researchDb, { workspaceWriter, marketContext,
+    readGrowthFilings: createSecGrowthReader({ userAgent: process.env.SEC_USER_AGENT,
+      localDirectory: warehouse ? resolve(dirname(warehouse), 'raw/sec') : undefined }) });
   const workspace = release ? resolve(codeRoot, '../../..') : codeRoot;
   const researchRuntime = { command: process.execPath, scriptPath: resolve(workspace, 'scripts/research-mcp.mjs'), database: warehouse };
   const server = createServer(createHandler({ service, token, host, research, access, researchRuntime, autoUpdate: db,

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { analysisWorkspaceScopeHash } from '../backend/analysis-readiness.mjs';
 import { createResearchEngine } from '../backend/ai-research.mjs';
 import { invokeResearchTool } from '../backend/ai-tools.mjs';
@@ -12,6 +14,7 @@ import { createPreparedRankWriter } from '../backend/preparation.mjs';
 import { createPreparedDetailWriter } from '../backend/prepared-details.mjs';
 import { writePreparedSnapshot } from '../backend/prepared-snapshots.mjs';
 import { prepareStandardHealth } from '../backend/service.mjs';
+import { createHandler } from '../backend/server.mjs';
 import { prepareSummation } from '../backend/summation.mjs';
 
 const archive = expectedSessions('2018-01-02', '2025-03-31').slice(-1260);
@@ -78,6 +81,8 @@ function fixture(t) {
     name: `${symbol} Fixture`, exchange: 'NYSE', type: 'common', traded: true, close: 60 + index,
     rsRank: index + 1, rsPercentile: 100 - 25 * index, return_63d: [-0.3, -0.4, 0.25][index],
     sector: 'Energy', industry: 'Energy equipment', sectorId: 'sector:Energy', industryId: 'industry:E',
+    adv_20d: 8_000_000, velocity4w: [7, 6, null][index], return_21d: [0.08, 0.04, 0.03][index],
+    distance_high_252d: [-0.04, -0.12, null][index], rvol_20d: [1.8, 1.1, null][index],
     base_status: ['breakout', 'basing', 'none'][index], is_breaking_out: index === 0, adr_20d: [0.05, 0.03, null][index],
     base_high_date: dates.at(-12), base_depth_pct: [0.12, 0.2, null][index] }));
   const snapshot = (date, index) => ({ date, dataVersion: version, calculationVersion: CALCULATION_VERSION, universe: point.universe,
@@ -315,4 +320,80 @@ test('historical journal reads require real New York availability and keep later
   assert.equal(current.data.availabilityCutoffMode, 'current_instant');
   assert.equal(current.coverage.unavailableAtCutoff, 1);
   assert.equal(db.prepare('SELECT total_changes() AS n').get().n, before);
+});
+
+test('growth discovery consolidates screen evidence and market breadth on a stable pin', async (t) => {
+  const { version, run } = fixture(t);
+  const context = { asOf: anchor, dataVersion: version, verification: 'verified', reference: 'latest', observedReferenceDate: marketDay() };
+  const result = await run('growth_discovery', { context });
+  assert.equal(result.context.dataVersion, version);
+  assert.equal(result.context.verification, 'verified');
+  assert.equal(result.state, 'partial');
+  assert.deepEqual(result.data.screen, { candidate: 1, review: 0, incomplete: 1, excluded: 1, evaluated: 3, view: 'candidates' });
+  assert.equal(result.rows[0].symbol, 'ALFA');
+  assert.equal(result.rows[0].score, 100);
+  assert.equal(result.rows[0].percentOfHigh, 96);
+  assert.equal(result.rows[0].relativeVolume, 1.8);
+  assert.equal(result.rows[0].fundamentals.state, 'unavailable');
+  assert.equal(result.rows[0].fundamentals.revenueYoY, null);
+  assert.equal(result.coverage.missingByField.velocity4w, 1);
+  assert.equal(result.data.marketBreadth.above_50d.denominator, 100);
+
+  const [screen, breadth] = await Promise.all([
+    run('screen_stocks', { context, fields: ['rsPercentile', 'velocity4w', 'adv_20d', 'distance_high_252d', 'return_21d'],
+      filters: [{ field: 'close', op: 'gte', value: 10 }, { field: 'adv_20d', op: 'gte', value: 5_000_000 },
+        { field: 'rsPercentile', op: 'gte', value: 85 }, { field: 'velocity4w', op: 'gte', value: 5 },
+        { field: 'distance_high_252d', op: 'gte', value: -0.15 }, { field: 'return_21d', op: 'gt', value: 0 }] }),
+    run('read_market_history', { context, series: 'breadth', metrics: ['above_50d'], sessions: 1 }),
+  ]);
+  assert.deepEqual(result.rows.map(({ securityId }) => securityId), screen.rows.map(({ securityId }) => securityId));
+  assert.equal(result.data.marketBreadth.above_50d.value, breadth.rows[0].breadth.above_50d.value);
+
+  const all = await run('growth_discovery', { context, view: 'all', limit: 1, offset: 1 });
+  assert.equal(all.page.total, 3);
+  assert.equal(all.page.nextOffset, 2);
+  assert.equal(all.rows[0].symbol, 'GAMA');
+  assert.equal(all.rows[0].score, null);
+  assert.equal(all.rows[0].checks.find(({ field }) => field === 'velocity4w').state, 'missing');
+  const old = await run('growth_discovery', { context: { ...context, asOf: dates.at(-2), reference: 'as-of' } });
+  assert.equal(old.state, 'unprepared');
+  assert.equal(old.context.date, dates.at(-2));
+});
+
+test('workspace growth discovery accepts the workspace analysis context', async (t) => {
+  const { db, point, version } = fixture(t);
+  const readGrowthFilings = async ({ security, date, mappedCik, suppliedCik }) => {
+    assert.equal(security.securityId, 'fixture:ALFA');
+    assert.equal(date, anchor);
+    assert.equal(mappedCik, null);
+    assert.equal(suppliedCik, '123');
+    return { state: 'ready', security, issuer: { cik: '0000000123', match: 'user-supplied' } };
+  };
+  const server = createServer(createHandler({ research: createResearchEngine(db, { readGrowthFilings }), token: 'workspace-password' }));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const query = new URLSearchParams({ date: anchor, dataVersion: version, verification: 'verified',
+    universe: point.universe.id, universeVersion: point.universe.version, model: point.model.id, modelVersion: point.model.version,
+    benchmark: point.benchmark, basis: point.basis, classification: point.classification, reference: point.referenceMode,
+    observedReferenceDate: point.observedReferenceDate, healthModel: 'default', view: 'all', limit: 1, offset: 1 });
+  const result = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/growth-discovery?${query}`,
+    { headers: { Authorization: 'Bearer workspace-password' } });
+  assert.equal(result.status, 200);
+  const payload = await result.json();
+  assert.equal(payload.context.date, anchor);
+  assert.equal(payload.context.dataVersion, version);
+  assert.equal(payload.context.universe.id, point.universe.id);
+  assert.equal(payload.context.model.id, point.model.id);
+  assert.equal(payload.context.observedReferenceDate, point.observedReferenceDate);
+  assert.equal(payload.rows[0].status, 'incomplete');
+  assert.deepEqual(payload.page, { offset: 1, limit: 1, total: 3, nextOffset: 2 });
+  const filings = `http://127.0.0.1:${server.address().port}/api/v1/growth-discovery/filings?${query}`;
+  const headers = { Authorization: 'Bearer workspace-password', 'Content-Type': 'application/json' };
+  assert.equal((await fetch(filings, { headers })).status, 405);
+  const filing = await fetch(filings, { headers, method: 'POST', body: JSON.stringify({ security: 'fixture:ALFA', cik: '123' }) });
+  assert.equal(filing.status, 200);
+  const evidence = await filing.json();
+  assert.equal(evidence.context.date, anchor);
+  assert.equal(evidence.data.issuer.cik, '0000000123');
 });

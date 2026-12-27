@@ -22,7 +22,11 @@ import { researchCoverage } from './service.mjs';
 import { readPreparedSummation } from './summation.mjs';
 import { decodeStoredJson } from './storage-codec.mjs';
 import { stockColumns, stockFields } from './ai-tools.mjs';
+import { portfolioReadScope } from './ai-access.mjs';
+import { readPortfolio } from './portfolio.mjs';
 import { createContextResearch } from './ai-context.mjs';
+import { buildGrowthDiscovery, GROWTH_FIELDS } from './growth-discovery.mjs';
+import { createSecGrowthReader, issuerCikAt } from './growth-filings.mjs';
 
 export const researchError = (message, status = 400) => Object.assign(new Error(message), { status });
 const currencies = new Set(['close', 'open', 'high', 'low', 'dollarVolume', 'market_cap', 'adv_20d', 'adv_5d', 'base_high_price', 'base_low_price']);
@@ -678,7 +682,8 @@ function readJournals(db, point, input, now) {
       includeRetrospective: !!input.includeRetrospective } });
 }
 
-export function createResearchEngine(db, { now = () => new Date(), workspaceWriter, marketContext } = {}) {
+export function createResearchEngine(db, { now = () => new Date(), workspaceWriter, marketContext,
+  readGrowthFilings = createSecGrowthReader({ userAgent: process.env.SEC_USER_AGENT }) } = {}) {
   const context = createContextResearch(marketContext);
   const engine = createEngine(db);
   const notes = createResearchNotes(db, engine);
@@ -722,11 +727,22 @@ export function createResearchEngine(db, { now = () => new Date(), workspaceWrit
   }
 
   return {
+    async growthFilings(input) {
+      const point = resolvePoint(db, engine, input.context);
+      const security = securityAt(engine, point, input.security);
+      const mappedCik = issuerCikAt(db, { securityId: security.securityId, date: point.date, dataVersion: point.dataVersion });
+      const { state, ...data } = await readGrowthFilings({ security, date: point.date, mappedCik, suppliedCik: input.cik });
+      return response(point, 'SEC EDGAR Company Facts', { state, data });
+    },
     async run(name, input, principal) {
       if (name === 'create_watchlist' || name === 'create_screen') {
         if (!workspaceWriter) throw researchError('Workspace creation is unavailable.', 503);
         const saved = name === 'create_watchlist' ? workspaceWriter.createWatchlist(input, principal) : workspaceWriter.createScreen(input, principal);
         return response(null, 'saved workspace', { state: 'created', data: { saved } });
+      }
+      if (name === 'read_portfolio') {
+        if (!principal?.scopes.includes(portfolioReadScope)) throw researchError('This integration lacks the required research scope', 403);
+        return response(null, 'saved workspace portfolio', { data: readPortfolio(db) });
       }
       if (name === 'describe_research') return describe(input);
       if (name === 'macro_regime') return context.macro(input);
@@ -790,6 +806,12 @@ export function createResearchEngine(db, { now = () => new Date(), workspaceWrit
         return response(point, 'prepared stock snapshot', { coverage: { ...snapshot.coverage, universeCount: screened.universeCount },
           items: screened.rows.map((row) => ({ ...pick(row, ['securityId', 'symbol', ...definition.columns]), subsetRank: row.subsetRank })), input,
           data: { units: Object.fromEntries(definition.columns.map((key) => [key, units(key)])), filters: input.filters ?? [], sort: definition.sort } });
+      }
+      case 'growth_discovery': {
+        const velocity = preparedSnapshot(db, engine, point, { velocity: true, fields: GROWTH_FIELDS });
+        const snapshot = velocity ?? requiredSnapshot(db, engine, point, { fields: GROWTH_FIELDS });
+        const discovery = buildGrowthDiscovery(snapshot, input, { velocityAvailable: Boolean(velocity) });
+        return response(point, 'prepared stock and breadth snapshot', { ...discovery, input: { limit: 40, ...input } });
       }
       case 'industry_strength': return industryStrength(db, engine, point, input);
       case 'benchmark_event_study': return benchmarkStudy(db, engine, point, input);

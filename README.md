@@ -216,6 +216,14 @@ Most tools show you one piece: a chart, a screener, or an index. Market Intellig
 | **4** | **Review each chart once.** Walk the merged list with the keyboard. | ChartBook |
 | **5** | **Keep a dated record.** Save the screen, bookmark names, write notes. | Saved Screens, Watchlists, Journal |
 
+### Growth research and allocation
+
+Open **Growth Discovery** for a dated shortlist. Inspect a stock's screen checks to see its underlying values and thresholds. Use **Review** and **Incomplete** to distinguish a failed rule from a missing observation. Open **Check SEC filings** from a stock’s screen checks to compare filed quarterly sales and diluted EPS against the prior year. A full local Company Facts archive or a configured SEC contact identity supplies the data. Focus a ticker and use the arrow keys to walk the list. Press Enter for its research page or use **Size** to carry its dated close into position planning.
+
+**Portfolio & Allocation** holds the workspace's long-only positions and cash. Enter shares, per-share cost basis, a manual mark, its date and an optional stop. Save the portfolio to update marked equity, allocation weights and planned downside to stops. The sizing calculator works from saved account values. Review the proposed size before changing holdings.
+
+Agents can call `growth_discovery` through the research API or MCP. Portfolio access requires its own opt-in permission. The evaluation includes a reproducible full-universe comparison and separate tests for investment performance. [Workflow review and benchmark](docs/GROWTH-RESEARCH-REVIEW.md)
+
 ## ⌨️ Keyboard shortcuts
 
 ChartBook is built for fast review with the keyboard.

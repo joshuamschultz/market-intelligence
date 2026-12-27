@@ -6,6 +6,7 @@ const scopeDetails = {
   [readScope]: 'Read prepared market data and analysis.',
   'research:notes': 'Lets the client request private research notes.',
   'research:journals': 'Lets the client request private Market Journal entries.',
+  'research:portfolio:read': 'Lets the client read your positions, cash, cost bases, marks, mark dates and stops.',
   'research:workspace:create': 'Lets the client create new watchlists and saved screens in this workspace.',
 };
 const tokenPlaceholder = 'PASTE_RESEARCH_TOKEN_HERE';

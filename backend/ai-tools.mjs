@@ -1,6 +1,6 @@
 import * as z from 'zod/v4';
 import { BREADTH_METRICS } from './breadth.mjs';
-import { researchEndpoints, workspaceCreateScope } from './ai-access.mjs';
+import { portfolioReadScope, researchEndpoints, workspaceCreateScope } from './ai-access.mjs';
 import { PREPARED_QUERY_FIELDS } from './prepared-query-screen.mjs';
 import { ETF_SORT_FIELDS, INTERMARKET_SECTIONS, LIGHT_GROUPS, MACRO_CHARTS, MACRO_SECTIONS } from './ai-context.mjs';
 
@@ -32,6 +32,13 @@ const context = z.strictObject({
   classification: label.optional(), reference: z.enum(['as-of', 'latest']).optional(), observedReferenceDate: date.optional(),
 }).optional().describe('Repeat dataVersion, asOf and the selected context to page consistently. Omit to use the latest available revision; request verification=verified for the latest verified archive.');
 const range = { from: date.optional(), to: date.optional(), sessions: count(2520).optional() };
+export function parseGrowthFilingsInput(input) {
+  const parsed = z.strictObject({ context, security: label, cik: z.string().regex(/^\d{1,10}$/).refine((value) => Number(value) > 0).optional() }).safeParse(input);
+  if (!parsed.success) throw Object.assign(new Error(parsed.error.issues.map(({ path, message }) =>
+    `${path.length ? path.join('.') + ': ' : ''}${message}`).join('; ')), { status: 400 });
+  return parsed.data;
+}
+
 const rows = z.array(z.record(z.string(), z.json()));
 const outputPage = z.object({ offset: z.int(), limit: z.int(), total: z.int(), nextOffset: z.int().nullable() });
 const outputContext = z.object({ date, dataVersion: version, calculationVersion: z.string(),
@@ -102,6 +109,9 @@ export const researchTools = [
     context, fields: fields.optional(), filters: z.array(filter).max(12).optional(), combine: z.enum(['and', 'or']).optional(),
     sort: z.array(sort).max(4).optional(), q: label.optional(), includeUntraded: z.boolean().optional(), ...page,
   }),
+  entry('growth_discovery', 'Run a dated growth-stock research screen on prepared technical leadership, participation and liquidity. Returns ranked candidates, individual rule evidence, coverage gaps, market breadth and research follow-up. Fundamentals require separate verification.', {
+    context, view: z.enum(['candidates', 'review', 'incomplete', 'excluded', 'all']).optional(), ...page,
+  }),
   entry('industry_strength', 'Rank dated industries by 12-week RS percentile improvement, current rank, or 12-week compounded equal-weight return. Report excluded and ambiguous sectors.', {
     context, order: z.enum(['rs-improvement', 'current-rank', 'trailing-return']).optional(),
     membership: z.enum(['auto', 'dated', 'current']).optional().describe('Auto uses prepared current membership for latest Nasdaq RS improvement when dated velocity is absent.'),
@@ -119,6 +129,7 @@ export const researchTools = [
     minimumHistory: z.int().min(2).max(1000).optional(), start: date.optional(),
     overlap: z.enum(['nonoverlapping', 'allow']).optional(), coverageMode: z.enum(['verified', 'observed']).optional(), ...page,
   }),
+  entry('read_portfolio', 'Read the private workspace portfolio, including long positions, cash, user-entered marks, mark dates and stops, and aggregate exposure. Monetary values are USD and cash weight is a fraction.', {}, portfolioReadScope),
   entry('read_research_notes', 'Read private dated research notes for a stock, industry or market subject. Requires explicit private-notes scope.', {
     context, subjectType: z.enum(['stock', 'industry', 'market']), subjectId: label, from: date.optional(), to: date.optional(), ...page,
   }, 'research:notes'),

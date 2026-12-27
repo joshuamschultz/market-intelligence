@@ -8,6 +8,8 @@ import { mountTickerPreview, setTickerPreviewContext } from './ticker-preview.js
 
 const viewModules = {
   overview: () => import('./overview.js'),
+  growth: () => import('./growth.js'),
+  portfolio: () => import('./portfolio.js'),
   monitor: () => import('./monitor.js'),
   screener: () => import('./screener.js'),
   rankings: () => import('./screener.js'),
@@ -50,7 +52,7 @@ const batchRefreshMs = 30 * 60 * 1000;
 const startupRetryDelays = [400, 1200];
 const refreshableViews = new Set(['overview', 'monitor']);
 const listViews = new Set(['rankings', 'screener', 'stocklists', 'watchlists']);
-const compactContextViews = new Set(['chartbook', 'screens', 'watchlists', 'settings', 'journal', 'alerts', 'macro', 'intermarket']);
+const compactContextViews = new Set(['chartbook', 'screens', 'watchlists', 'settings', 'journal', 'alerts', 'macro', 'intermarket', 'portfolio']);
 for (const type of ['pointerdown', 'keydown', 'input', 'scroll']) {
   document.addEventListener(type, () => { lastInteraction = Date.now(); }, { capture: true, passive: true });
 }
@@ -734,6 +736,7 @@ async function render({ reload = false } = {}) {
 const searchButton = document.querySelector('#ticker-search');
 const helpButton = document.querySelector('#context-help');
 const menuToggle = document.querySelector('.menu-toggle');
+const shortcutsButton = document.querySelector('#shortcut-guide');
 const searchGroups = { stocks: 'Securities', pages: 'Pages', screens: 'Saved screens', watchlists: 'Watchlists', help: 'Help' };
 
 async function openHelp(id = route.page, anchor, opener = helpButton) {
@@ -937,7 +940,19 @@ function closeNavigation(restoreFocus = false) {
   if (restoreFocus) menuToggle.focus();
 }
 
+function openShortcuts(opener = shortcutsButton) {
+  showDialog(modal, 'Keyboard shortcuts', `<dl class="terminal-shortcuts">
+    <div><dt>Search pages, securities and saved items</dt><dd><kbd>/</kbd> <kbd>Ctrl / ⌘</kbd> + <kbd>K</kbd></dd></div>
+    <div><dt>Close the current dialog or mobile menu</dt><dd><kbd>Esc</kbd></dd></div>
+    <div><dt>Move between results in Growth Discovery</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div>
+    <div><dt>Move to the first or last growth result</dt><dd><kbd>Home</kbd> <kbd>End</kbd></dd></div>
+    <div><dt>Open the focused security</dt><dd><kbd>Enter</kbd></dd></div>
+    <div><dt>Return to the previous view</dt><dd>Browser Back</dd></div>
+  </dl>`, '', opener);
+}
+
 searchButton.addEventListener('click', () => searchDialog());
+shortcutsButton?.addEventListener('click', () => openShortcuts());
 helpButton.addEventListener('click', () => openHelp());
 document.querySelector('.skip-link').addEventListener('click', (event) => {
   event.preventDefault();
@@ -965,6 +980,9 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     const opener = document.activeElement === document.body ? searchButton : document.activeElement;
     searchDialog(opener);
+  } else if (event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    event.preventDefault();
+    openShortcuts(document.activeElement === document.body ? shortcutsButton : document.activeElement);
   }
 });
 

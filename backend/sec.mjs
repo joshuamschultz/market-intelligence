@@ -379,7 +379,7 @@ export function createSecDownloader({ userAgent, fetcher = fetch, sleep = delay,
     return fetcher(url, { headers: { 'User-Agent': userAgent }, redirect: 'error',
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(90_000)]) : AbortSignal.timeout(90_000) });
   }
-  return async function download(url, destination, { force = false, signal } = {}) {
+  return async function download(url, destination, { force = false, signal, maximumBytes = 512 * 1024 * 1024 } = {}) {
     if (!officialPaths.some((candidate) => typeof candidate === 'string' ? candidate === url : candidate.test(url))) {
       throw new TypeError('Only recognized official SEC artifacts can be downloaded');
     }
@@ -405,7 +405,7 @@ export function createSecDownloader({ userAgent, fetcher = fetch, sleep = delay,
         const digest = createHash('sha256');
         const bound = new Transform({ transform(chunk, _encoding, done) {
           bytes += chunk.length;
-          if (bytes > 512 * 1024 * 1024) return done(new Error('SEC artifact exceeded the 512 MiB limit'));
+          if (bytes > maximumBytes) return done(new Error('SEC artifact exceeded the configured byte limit'));
           digest.update(chunk);
           return done(null, chunk);
         } });

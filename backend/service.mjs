@@ -15,6 +15,7 @@ import { runBatchPreparation } from './batch-preparation.mjs';
 import { BREADTH_METRICS, breadthMetric, binaryMetric } from './breadth.mjs';
 import { chartBookIndustryJob, createChartBook, prepareChartBookIndustries, readChartBookSnapshot, scheduleChartBookIndustries } from './chartbook.mjs';
 import { createResearchNotes } from './research-notes.mjs';
+import { readPortfolio, savePortfolio } from './portfolio.mjs';
 import { prepareDailyAnalysis, requirePreparedGroupMemberships } from './daily-analysis.mjs';
 import { attachGroupMembershipVelocity, prepareGroupMemberships } from './group-velocity.mjs';
 import { marketTimingJournalContext, prepareDailyMarketTiming, readPreparedMarketTiming } from './market-timing.mjs';
@@ -2582,6 +2583,12 @@ export function createService({ db, provider, journalClient, workers = true, pre
           return response(marketContext.read(area), 202);
         }
         return response({ error: 'Route not found' }, 404);
+      }
+      if (address.pathname === '/api/v1/portfolio') {
+        if (method === 'GET') return response(readPortfolio(db));
+        if (method === 'PUT') return response(savePortfolio(db, body));
+        const outcome = response({ error: 'Portfolio method is unavailable' }, 405);
+        return { ...outcome, headers: { ...outcome.headers, allow: 'GET, HEAD, PUT' } };
       }
       if (area === 'research-notes') {
         const outcome = researchNotes.route({ method, item, query, body, resolvePoint: asContext,

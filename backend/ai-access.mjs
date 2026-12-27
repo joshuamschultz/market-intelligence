@@ -2,11 +2,13 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { closeSync, existsSync, lstatSync, openSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
+export const portfolioReadScope = 'research:portfolio:read';
 export const workspaceCreateScope = 'research:workspace:create';
 export const researchScopes = [
   { id: 'research:read', label: 'Read market research', required: true },
   { id: 'research:notes', label: 'Read private research notes', required: false },
   { id: 'research:journals', label: 'Read private market journals', required: false },
+  { id: portfolioReadScope, label: 'Read private portfolio', required: false },
   { id: workspaceCreateScope, label: 'Create watchlists and saved screens', required: false },
 ];
 export const researchEndpoints = {

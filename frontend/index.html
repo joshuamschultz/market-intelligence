@@ -8,6 +8,7 @@
   <title>Market Overview | Market Intelligence</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/ticker-preview.css">
+  <link rel="stylesheet" href="/terminal.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -22,6 +23,7 @@
         <div class="nav-group">Research</div>
         <a href="#overview" data-route="overview" data-icon="overview">Market Overview</a>
         <a href="#monitor" data-route="monitor" data-icon="pulse">Market Monitor</a>
+        <a href="#growth" data-route="growth" data-icon="chart">Growth Discovery</a>
         <a href="#screener" data-route="screener" data-icon="screener">Stock Screener</a>
         <a href="#rankings" data-route="rankings" data-icon="rankings">RS Rankings</a>
         <a href="#stocklists" data-route="stocklists" data-icon="screens">Stock Lists</a>
@@ -32,6 +34,7 @@
         <a href="#macro" data-route="macro" data-icon="globe">Macro Regime</a>
         <a href="#intermarket" data-route="intermarket" data-icon="rotate">Intermarket</a>
         <div class="nav-group">Workspace</div>
+        <a href="#portfolio" data-route="portfolio" data-icon="layers">Portfolio &amp; Allocation</a>
         <a href="#chartbook" data-route="chartbook" data-icon="chart">ChartBook</a>
         <a href="#screens" data-route="screens" data-icon="screens">Saved Screens</a>
         <a href="#watchlists" data-route="watchlists" data-icon="watchlists">Watchlists</a>
@@ -50,6 +53,7 @@
         <button id="ticker-search" class="button ticker-search" type="button" aria-label="Search workspace" aria-haspopup="dialog" aria-keyshortcuts="/ Meta+K Control+K"><span data-icon="search"></span><span>Search workspace</span><kbd>/</kbd></button>
         <button id="context-toggle" class="button" type="button" data-action="open-context" data-icon="screener" aria-haspopup="dialog" aria-controls="detail" aria-expanded="false" hidden>Context</button>
         <button id="context-help" class="icon-button context-help" type="button" aria-haspopup="dialog" aria-label="Help for Market Overview" title="Help for Market Overview">?</button>
+        <button id="shortcut-guide" class="icon-button" type="button" aria-haspopup="dialog" aria-keyshortcuts="?" aria-label="Keyboard shortcuts" title="Keyboard shortcuts" data-icon="keyboard"></button>
         <div id="data-badge" class="status" role="status"><span class="status-dot"></span> Checking data</div>
       </header>
       <div class="context-bar" id="context-bar" aria-label="Analysis context"></div>

@@ -20,7 +20,7 @@ The implementation exposes one bounded tool catalog to JSON API clients and MCP 
 | `/mcp` | Streamable HTTP MCP transport over the same catalog. |
 | `node scripts/research-mcp.mjs` | Local stdio MCP server for a client running on this computer. |
 
-HTTP research calls use a dedicated integration bearer token, separate from the workspace login and provider credentials. Scopes are `research:read`, `research:notes`, `research:journals`, and the optional `research:workspace:create`; every token includes `research:read`. The optional creation scope permits only creating a manual watchlist and a saved screen. It is not added to existing tokens automatically. The source implementation stores only a token hash in a private mode-0600 SQLite sidecar next to the selected warehouse and supports scope edits and revocation. The plaintext token is shown at creation; save it in a secret manager. Do not paste it into prompts or check it into source control. No research tool can read provider keys or secret settings, edit or delete existing saved data, enqueue work, change calculation scopes, or issue arbitrary SQL, shell commands, or network fetches.
+HTTP research calls use a dedicated integration bearer token, separate from the workspace login and provider credentials. Every token includes `research:read`. Optional permissions cover private notes (`research:notes`), Market Journal entries (`research:journals`), the private portfolio (`research:portfolio:read`), and creation of manual watchlists and saved screens (`research:workspace:create`). To share the saved portfolio with an agent, select **Read private portfolio** when creating or editing its token in **Settings → AI connections**. Reconnect the MCP client to refresh its tool list. The source implementation stores only a token hash in a private mode-0600 SQLite sidecar next to the selected warehouse and supports scope edits and revocation. The plaintext token is shown at creation; save it in a secret manager. Do not paste it into prompts or check it into source control. No research tool can read provider keys or secret settings, edit or delete existing saved data, enqueue work, change calculation scopes, or issue arbitrary SQL, shell commands, or network fetches.
 
 Use **Settings → AI connections** to see the current endpoint URLs, create a token, select optional scopes, edit an existing token's permissions, copy client setup details, and revoke individual tokens. Select **Create watchlists and saved screens** only for clients that should create those workspace items. After saving scope changes, reconnect the MCP client to refresh its tool list. The same token remains valid; permission changes do not require a replacement token.
 
@@ -31,6 +31,7 @@ npm run research:access -- list
 npm run research:access -- create --name "Read-only research"
 npm run research:access -- create --name "Research with private notes" --scope research:notes
 npm run research:access -- create --name "Research with journals" --scope research:journals
+npm run research:access -- create --name "Research with portfolio" --scope research:portfolio:read
 npm run research:access -- revoke INTEGRATION_ID
 ```
 
@@ -66,7 +67,7 @@ xAI documents remote MCP through its API/Responses-compatible interface. Its too
 
 ## Data flow and privacy
 
-The model provider receives the prompt and whichever research-tool results the client returns to it. Those results can include dated market measurements and provenance. Personal notes or Market Journal text are excluded unless the client has the corresponding scope and the user explicitly opts them into a request. Granting `research:workspace:create` also allows the client to save new watchlists and screens; it does not let the client read additional private information. Check the provider's current retention and data-handling terms before sending private research. Integration tokens stay in local secret storage and are never returned by a research tool.
+The model provider receives the prompt and whichever research-tool results the client returns to it. Those results can include dated market measurements and provenance. Private notes, Market Journal text, and saved portfolio data require their corresponding optional permissions. A client with portfolio access can request cash, holdings, cost bases, manual marks, mark dates, and stops through `read_portfolio`. Granting `research:workspace:create` also allows the client to save new watchlists and screens; it does not let the client read additional private information. Check the provider's current retention and data-handling terms before sending private research. Integration tokens stay in local secret storage and are never returned by a research tool.
 
 No provider data are fetched by research-tool reads or workspace creation. Read tools use the local warehouse and verified prepared outputs; bounded study summaries operate on those stored series. Creation tools write only a saved watchlist or prepared-field screen. If a requested context is not ready, a read tool returns a structured unavailable/preparation state; it does not launch a cold archive calculation or provider job.
 

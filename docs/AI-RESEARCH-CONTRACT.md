@@ -21,9 +21,11 @@ The REST tool route and MCP server expose the same tool names. Read tools query 
 | `market_timing` | Read the prepared session timing profile and its dated benchmark, breadth, leadership, and posture history. |
 | `read_metric_constituents` | Inspect the numerator, denominator, excluded names, and source status behind a dated metric. |
 | `screen_stocks` | Run a bounded screen using the app's allowlisted fields, operators, sorting, and pagination. |
+| `growth_discovery` | Read a pinned technical shortlist, rule evidence, market breadth, cohort counts, missing inputs and follow-up steps in one call. |
 | `industry_strength` | Compare dated industry strength or prepared current-member 4W/12W RS improvement, including sector exclusions and unknown classifications. |
 | `macro_regime` | Read the Macro Regime result: 3-6 month equity outlook, growth/inflation quadrant, recession probability and checks, business and inventory cycle, financial conditions, Growth-Trend Timing, indicator lights, yield curve and macro chart series. FRED-derived; held in memory and never stored, so the first call after a restart may wait for a refresh. `context` is null; dates are in the payload. |
 | `intermarket_analysis` | Read the Intermarket Analysis result for about 200 ETFs: ranked rows with returns, relative strength, trend, rotation, risk and flow; group roll-ups; ratios and risk appetite; regime gauges; what-next lists; base rates; correlations; and stored daily ETF bars (`etf_history`). |
+| `read_portfolio` | Read the saved private portfolio and summary. Requires `research:portfolio:read`. |
 | `create_watchlist` | Create a manual watchlist from unambiguous current tickers or permanent security IDs. Requires `research:workspace:create`. |
 | `create_screen` | Create a latest-session saved screen using allowlisted prepared fields and typed filters. Requires `research:workspace:create`. |
 | `benchmark_event_study` | Find historical dates meeting a defined condition and summarize subsequent benchmark outcomes, with overlap and censoring disclosed. |
@@ -31,7 +33,7 @@ The REST tool route and MCP server expose the same tool names. Read tools query 
 | `read_research_notes` | Optional, separately scoped read of personal research notes. |
 | `read_journals` | Optional, separately scoped read of generated Market Journal entries. |
 
-Optional note and journal reads are not part of the default `research:read` scope. Workspace creation is also optional under `research:workspace:create`; it adds only `create_watchlist` and `create_screen`. A tool must not disclose encrypted keys, provider credentials, private settings, or notes/journals without the respective scope and explicit user choice.
+Notes, journals, and the saved portfolio each require a separate optional scope. Workspace creation is also optional under `research:workspace:create`; it adds only `create_watchlist` and `create_screen`. A tool must not disclose encrypted keys, provider credentials, or private settings. Private notes, journals, and holdings require the corresponding opt-in permission.
 
 ## Context and provenance
 
@@ -44,6 +46,16 @@ Industry-strength accepts `membership: "dated"`, `"current"`, or `"auto"`. Dated
 The structured response contains a state, source, coverage, and either rows or data. When a context is resolved, it carries the exact date, data version, calculation version, price basis, benchmark, classification/reference mode, universe and model versions, verified-through date, proof identifier, observed reference date, and archive start. Paged results report `offset`, `limit`, `total`, and `nextOffset`. Preserve these fields when summarizing results so a reader can reproduce the query.
 
 Results are bounded and paginated. The current source schema caps a page at 100 rows, defaults to 50, and returns `offset`, `limit`, `total`, and `nextOffset`. An all-cases request must be traversed through every returned page before the assistant describes the full case set. Report page/case totals and any truncation; never call the first page “all cases.” Reuse this offset/next-offset contract rather than inventing pagination. If a calculation, date range, or history window is not available from prepared data, report that gap and stop; do not ask a read tool to kick off a large calculation or download.
+
+## Growth Discovery and filing checks
+
+Use `growth_discovery` with optional `context`, `view`, `limit` and `offset`. The default view is `candidates` and the default page size is 40. Other views are `review`, `incomplete`, `excluded` and `all`. Interpret the checklist against `data.methodology.checks`. Keep the coverage counts and verification warnings with the shortlist. Technical evidence is prepared locally. The warehouse does not provide earnings or sales growth in this tool.
+
+Use **Check SEC filings** in the workspace, or send an authenticated workspace `POST /api/v1/growth-discovery/filings` with the selected analysis scope in the query and a body containing `security` (a permanent security ID). Use the same `date`, `dataVersion`, universe and model as the shortlist. A supplied `cik` is optional when the warehouse has an unambiguous dated issuer link. Resolve a missing mapping with an independently verified CIK, recorded as user-supplied in the result.
+
+The explicit workspace request fetches the requested issuer from SEC EDGAR if `SEC_USER_AGENT` is set in `.env` to an application name and contact email. Full Company Facts archives under `raw/sec` next to the warehouse can serve a request when live access is unconfigured or unavailable. Restart the workspace after changing its environment. The filing route is separate from the prepared MCP and research REST catalog.
+
+The response identifies the filing dates, accession links, reporting periods, units and SEC concepts. It uses standalone quarter facts filed before the selected session and compares like periods and concepts. It preserves missing comparisons and reports absolute change when a nonpositive or negative earnings baseline makes percentage growth unsuitable. Annual and year-to-date facts are excluded. Local archives can lag EDGAR. [SEC EDGAR API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
 
 ## Statistical interpretation
 

@@ -1,4 +1,5 @@
 const glyphs = {
+  keyboard: '<rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6 10h1m4 0h2m4 0h1M6 14h1m4 0h7"/>',
   journal: '<rect x="5" y="3" width="15" height="18" rx="2"/><path d="M9 3v18m4-12h4m-4 4h4m-4 4h2"/>',
   overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   screener: '<path d="M3 5h18M6 12h12m-9 7h6"/><path d="M7 3v4m9 3v4m-4 3v4"/>',
@@ -44,7 +45,7 @@ const glyphs = {
 export const names = {
   overview: 'Market Overview', monitor: 'Market Monitor', screener: 'Stock Screener', rankings: 'RS Rankings', stocklists: 'Stock Lists', industries: 'Industries',
   history: 'Historical Explorer', journal: 'Market Journal', macro: 'Macro Regime', intermarket: 'Intermarket Analysis', chartbook: 'ChartBook', screens: 'Saved Screens', watchlists: 'Watchlists', alerts: 'Alerts', settings: 'Settings & Data',
-  stock: 'Ticker',
+  growth: 'Growth Discovery', portfolio: 'Portfolio & Allocation', stock: 'Ticker',
 };
 const escaped = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const safe = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => escaped[char]);

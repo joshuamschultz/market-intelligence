@@ -53,6 +53,11 @@ test('REST, discovery and workspace credential administration enforce separate b
   const spec = await (await fetch(url('/research/v1/openapi.json'), { headers: bearer(token) })).json();
   assert.equal(spec.components.securitySchemes.researchBearer.scheme, 'bearer');
   assert.ok(spec.paths['/research/v1/tools/screen_stocks']);
+  assert.ok(spec.paths['/research/v1/tools/growth_discovery']);
+  const growthRoute = url('/api/v1/growth-discovery?healthModel=default');
+  assert.equal((await fetch(growthRoute, { headers: bearer(token) })).status, 401);
+  assert.equal((await fetch(growthRoute, { headers: bearer('workspace-password') })).status, 503);
+  assert.equal((await fetch(url('/api/v1/growth-discovery?limit=101'), { headers: bearer('workspace-password') })).status, 400);
   assert.doesNotMatch(JSON.stringify(spec), /private\/warehouse/);
   const postTool = (name, args) => fetch(url(`/research/v1/tools/${name}`),
     { method: 'POST', headers: { ...bearer(token), ...json }, body: JSON.stringify(args) });
