@@ -58,3 +58,13 @@ test('reloading the same tab keeps the date that was last loaded', async (t) => 
   const {reads}=await openTab(t,{hash:`#overview?date=${oldDate}&dataVersion=${oldVersion}`,reopened:true});
   assert.equal(reads.at(-1),oldDate);
 });
+
+test('a legacy Growth bookmark opens Saved Screens with its research context', async (t) => {
+  const {window,document}=await openTab(t,{hash:'#overview',reopened:true});
+  window.location.hash=`#growth?date=${oldDate}&dataVersion=${oldVersion}&view=review&offset=40`;
+  for(let i=0;i<300&&document.querySelector('#breadcrumb-page').textContent!=='Saved Screens';i++)await delay(5);
+  assert.equal(document.querySelector('#breadcrumb-page').textContent,'Saved Screens');
+  const [page,query]=window.location.hash.split('?');
+  assert.equal(page,'#screens');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(query)),{date:oldDate,dataVersion:String(oldVersion)});
+});

@@ -45,7 +45,7 @@ const glyphs = {
 export const names = {
   overview: 'Market Overview', monitor: 'Market Monitor', screener: 'Stock Screener', rankings: 'RS Rankings', stocklists: 'Stock Lists', industries: 'Industries',
   history: 'Historical Explorer', journal: 'Market Journal', macro: 'Macro Regime', intermarket: 'Intermarket Analysis', chartbook: 'ChartBook', screens: 'Saved Screens', watchlists: 'Watchlists', alerts: 'Alerts', settings: 'Settings & Data',
-  growth: 'Growth Discovery', portfolio: 'Portfolio & Allocation', stock: 'Ticker',
+  portfolio: 'Portfolio & Allocation', stock: 'Ticker',
 };
 const escaped = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const safe = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => escaped[char]);

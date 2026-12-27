@@ -8,7 +8,6 @@ import { mountTickerPreview, setTickerPreviewContext } from './ticker-preview.js
 
 const viewModules = {
   overview: () => import('./overview.js'),
-  growth: () => import('./growth.js'),
   portfolio: () => import('./portfolio.js'),
   monitor: () => import('./monitor.js'),
   screener: () => import('./screener.js'),
@@ -78,6 +77,15 @@ function routeFromUrl(hash = location.hash) {
   const state = Object.fromEntries(new URLSearchParams(query));
   return { page, state };
 }
+function redirectLegacyGrowthLink() {
+  const [target, query] = location.hash.slice(1).split('?');
+  if (target !== 'growth') return;
+  const params = new URLSearchParams(query);
+  params.delete('view');
+  params.delete('offset');
+  history.replaceState(history.state, '', `#screens${params.size ? `?${params}` : ''}`);
+}
+
 // A new tab opens the latest session even from a saved link; reloading the same tab keeps the date it showed.
 const tabOpenKey = 'market-intelligence.tab-open';
 const pinnedDateKeys = ['date', 'dataVersion', 'observedReferenceDate', 'journalDate', 'journalRevision'];
@@ -95,6 +103,7 @@ function openNewTabAtLatest() {
   history.replaceState(history.state, '', `#${target}${params.size ? `?${params}` : ''}`);
 }
 openNewTabAtLatest();
+redirectLegacyGrowthLink();
 let route = routeFromUrl();
 
 function observeBuild(latest) {
@@ -944,9 +953,6 @@ function openShortcuts(opener = shortcutsButton) {
   showDialog(modal, 'Keyboard shortcuts', `<dl class="terminal-shortcuts">
     <div><dt>Search pages, securities and saved items</dt><dd><kbd>/</kbd> <kbd>Ctrl / ⌘</kbd> + <kbd>K</kbd></dd></div>
     <div><dt>Close the current dialog or mobile menu</dt><dd><kbd>Esc</kbd></dd></div>
-    <div><dt>Move between results in Growth Discovery</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div>
-    <div><dt>Move to the first or last growth result</dt><dd><kbd>Home</kbd> <kbd>End</kbd></dd></div>
-    <div><dt>Open the focused security</dt><dd><kbd>Enter</kbd></dd></div>
     <div><dt>Return to the previous view</dt><dd>Browser Back</dd></div>
   </dl>`, '', opener);
 }
@@ -1136,6 +1142,7 @@ document.addEventListener('click', (event) => {
 
 window.addEventListener('hashchange', () => {
   closeDialogs();
+  redirectLegacyGrowthLink();
   route = routeFromUrl();
   render();
 });

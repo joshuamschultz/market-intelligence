@@ -2,25 +2,6 @@
   "version": 1,
   "topics": [
     {
-      "id": "growth",
-      "title": "Growth Discovery",
-      "summary": "Review technical leaders and inspect the evidence for each screen rule.",
-      "sections": [
-        {
-          "heading": "Review candidates",
-          "paragraphs": [
-            "Candidates pass every technical rule. Use Review for near matches and Incomplete to inspect missing evidence. The status button opens the rule thresholds and observed values. Relative volume provides context in the list.",
-            "SEC filing checks compare as-filed revenue and diluted earnings per share with the corresponding prior-year period. Open the linked filings to check the reporting basis. A check requires SEC access and an issuer match."
-          ],
-          "steps": [
-            "Focus a ticker and use the arrow keys to move between results, Home or End to jump, and Enter to open the ticker.",
-            "Use Size to carry the candidate’s closing price into the portfolio sizing calculator."
-          ]
-        }
-      ],
-      "related": ["screener", "portfolio", "coverage"]
-    },
-    {
       "id": "portfolio",
       "title": "Portfolio & Allocation",
       "summary": "Record manual positions, review concentration, and plan position sizes.",
@@ -33,7 +14,7 @@
           ]
         }
       ],
-      "related": ["growth", "watchlists"]
+      "related": ["screens", "watchlists"]
     },
     {
       "id": "overview",

@@ -446,6 +446,15 @@ dialog.drawer { right: 0; left: auto; top: 0; bottom: 0; margin: 0; height: 100d
 .sort-chips { padding-bottom: 9px; }
 .workplace-table .table-scroll { border-radius: 0; border-inline: 0; }
 .table-groups { padding: 7px 15px; background: var(--surface-raised); border-top: 1px solid var(--subtle-border); }
+.workplace-table:has([data-change="screen-preset"]) { padding: clamp(14px, 2vw, 20px); }
+.workplace-table:has([data-change="screen-preset"]) :is(.results-head, .query-toolbar, .query-options, .sort-chips, .pagination) { margin-inline: 0; }
+.workplace-table:has([data-change="screen-preset"]) .results-head { flex-wrap: wrap; padding-top: 0; }
+.workplace-table:has([data-change="screen-preset"]) .table-scroll { border-radius: 7px; border-inline: 1px solid var(--subtle-border); }
+.workplace-table:has([data-change="screen-preset"]) .table-groups { padding-inline: 0; background: transparent; border: 0; }
+.workplace-table:has([data-change="screen-preset"]) :is(.warming-note, .inline-progress) { padding-inline: 0; }
+.workplace-table:has([data-change="screen-preset"]) :is(.chip, .query-options .field) { max-width: 100%; }
+.workplace-table:has([data-change="screen-preset"]) .chip { overflow-wrap: anywhere; white-space: normal; }
+.workplace-table:has([data-change="screen-preset"]) .pagination { flex-wrap: wrap; }
 .model-summary { margin-bottom: 14px; padding: 14px 15px; }
 .ranking-lists { margin-bottom: 14px; }
 .ranking-lists .query-options { gap: 12px 18px; }
