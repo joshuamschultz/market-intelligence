@@ -334,6 +334,7 @@
           "steps": [
             "Read the regime strip: risk appetite from the ratios, the canary posture, dual momentum, the stock-bond correlation and the market-implied cycle phase.",
             "Use What's next for decisions: emerging leaders are improving on the rotation graph with a rising score and an established trend; fading leaders are weakening; breakdowns have lost their trend.",
+            "Use Risk & reward to see what to avoid: funds in the Avoid corner have weak reward and high risk, and each one lists its reasons.",
             "Check the rotation graph for direction. Rotation usually runs clockwise, improving to leading to weakening to lagging, but it is not guaranteed.",
             "Confirm with the group view and table before acting; extended funds (three ATRs or more above the 21-day average) are often better bought on a pullback."
           ]
@@ -377,6 +378,38 @@
             {
               "term": "Base rate",
               "text": "Median forward excess return over SPY after funds were in the same rotation quadrant and trend strength, pooled across this universe over about six years. Edge compares a state with all samples. Small edges are normal; rotation quadrants have weak forecasting power."
+            },
+            {
+              "term": "Percent of 52-week high",
+              "text": "Close divided by the highest close of the last 252 sessions; 100% is at the high. Nearness to the 52-week high is one of the better-supported momentum measures (George and Hwang, 2004). ATRs off high divides the distance by the 14-day average true range, so a 5% dip in a bond fund is not treated like 5% in a volatile theme."
+            },
+            {
+              "term": "Relative change vs SPY",
+              "text": "Log return of the fund minus log return of SPY over 3 and 6 months. Alpha is beta-adjusted: the fund's daily log returns minus beta times SPY's, summed, with beta from a year of daily data. Residual momentum is the annualized information ratio of those beta-adjusted returns over 6 months (after Blitz, Huij and Martens, 2011)."
+            },
+            {
+              "term": "Correlation to SPY",
+              "text": "Daily return correlation over 63, 126 and 252 sessions (quarter, half year, year). Down-day correlation uses only days SPY fell: a low or negative value marks a real diversifier. Correlation shift is the quarter minus the year; a rise means the fund is starting to move with stocks."
+            },
+            {
+              "term": "Volatility",
+              "text": "Yang-Zhang volatility uses open, high, low and close over 63 sessions, which is more accurate than close-to-close and handles overnight gaps. EWMA volatility (lambda 0.94) reacts faster. Volatility percentile ranks today's 21-day volatility against the fund's own last three years; above 80 is a high-volatility regime for that fund."
+            },
+            {
+              "term": "Tail and drawdown risk",
+              "text": "CVaR 95% is the average of the worst 5% of daily returns over a year. The Ulcer index is the root-mean-square drawdown over a year, which counts both depth and time under water. Drawdown is measured from the highest close in the stored history; max drawdown 1y is the worst within the last year."
+            },
+            {
+              "term": "Reward/risk (Martin ratio)",
+              "text": "Twelve-month log return divided by the Ulcer index: return per unit of drawdown pain. Stop risk is three average true ranges as a percent of price, the loss to a typical volatility stop."
+            },
+            {
+              "term": "Momentum, strength, reward and risk scores",
+              "text": "0-100 percentile blends across ranked funds. Momentum: blended 1-12 month return 50%, 13612W 25%, trend quality 25%. Strength: percent of 52-week high 35%, alpha 6M 25%, relative change 3M 20% and 6M 20%. Reward averages the two; a fund that trails T-bills over both 6 and 12 months is capped below 50. Risk: Yang-Zhang volatility 20%, CVaR 20%, Ulcer 15%, volatility percentile 15%, max drawdown 10%, downside capture 10%, beta 10%. Risk is absolute across asset classes."
+            },
+            {
+              "term": "Favor, aggressive, shelter, avoid",
+              "text": "Favor: reward 50+ and risk under 50. Aggressive: reward 50+ and risk 50+. Shelter: reward under 50 and risk under 50. Avoid: reward under 50 and risk 50+. BIL is shown as the cash hurdle. Avoid reasons: below a falling 200-day average; more than 15% below the 52-week high; alpha 6M under -5% with negative residual momentum; volatility percentile above 80 and rising; downside capture above 1.25; tail losses 1.5 times SPY's with a weak trend."
             }
           ]
         },

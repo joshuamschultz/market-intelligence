@@ -1,4 +1,5 @@
 // Intermarket analysis across asset classes, sectors, industries, styles, countries and themes (daily ETF bars from EODHD).
+import { cvar, downsideCorrelation, downsideDeviation, drawdownStats, ewmaVolatility, logRelative, residualStats, volPercentile, yangZhang } from './risk-metrics.mjs';
 import { alignCloses, correlation, ema, linearFit, mean, pctChange, percentileRanks, returns, rrgQuadrant, sma, stdev, weeklyIndexes } from './series-math.mjs';
 
 const e = (symbol, name, group, extra = {}) => ({ symbol, name, group, ...extra });
@@ -154,16 +155,17 @@ function spearman(a, b) {
 function prepareSeries(dates, bars) {
   const byDate = new Map(bars.map((bar) => [bar.date, bar]));
   const close = alignCloses(dates, bars);
-  const high = []; const low = []; const volume = []; const raw = [];
+  const open = []; const high = []; const low = []; const volume = []; const raw = [];
   for (let i = 0; i < dates.length; i++) {
     const bar = byDate.get(dates[i]);
     const factor = bar ? bar.adjClose / bar.close : null;
+    open.push(bar && bar.open ? bar.open * factor : close[i]);
     high.push(bar && bar.high ? bar.high * factor : close[i]);
     low.push(bar && bar.low ? bar.low * factor : close[i]);
     volume.push(bar ? bar.volume : null);
     raw.push(bar ? bar.close : null);
   }
-  return { close, high, low, volume, raw, first: close.findIndex(finite) };
+  return { open, close, high, low, volume, raw, first: close.findIndex(finite) };
 }
 
 function atr(series, at, period = 14) {
@@ -238,7 +240,14 @@ function metricsAt(entry, series, benchmark, at, dates) {
   }
   const vol60 = volatility(close, at, 60);
   const r126 = r(126);
-  const peak = Math.max(...window(close, at, 252).filter(finite));
+  const year = drawdownStats(close, at, 252);
+  const full = drawdownStats(close, at, close.length);
+  const residual = residualStats(series.daily, benchmark.daily, at);
+  const daily252 = window(series.daily, at, 252);
+  const downsideVol = downsideDeviation(window(series.daily, at, 126));
+  const corr63 = correlation(window(series.daily, at, 63), window(benchmark.daily, at, 63));
+  const corr252 = correlation(dailyA, dailyB);
+  const r252 = r(252);
   const relative = series.rs.map((value) => value);
   const rsHigh = Math.max(...window(relative, at, 252).filter(finite));
   return {
@@ -257,15 +266,23 @@ function metricsAt(entry, series, benchmark, at, dates) {
     dirShort: dir(close[at], averages.s20[at], averages.s20[at - 5]), dirMid: dir(close[at], averages.s50[at], averages.s50[at - 10]),
     dirLong: dir(close[at], averages.s200[at], averages.s200[at - 21]),
     offHigh: round(close[at] / high252 - 1), rangePos: round(high252 > low252 ? (close[at] - low252) / (high252 - low252) : null),
-    drawdown: round(close[at] / peak - 1),
+    drawdown: round(full.current), maxDrawdown1y: round(year.max), ulcer: round(year.ulcer), daysSinceHigh: year.daysSincePeak,
+    pctOfHigh: round(close[at] / high252), atrOffHigh: round(atr14 ? (high252 - close[at]) / atr14 : null, 2),
+    rel3m: round(logRelative(close, benchmark.close, 63, at)), rel6m: round(logRelative(close, benchmark.close, 126, at)),
+    alpha3m: round(residual.alpha3m), alpha6m: round(residual.alpha6m), residualMomentum: round(residual.residualMomentum, 3),
     rsNewHigh: finite(relative[at]) && relative[at] >= rsHigh * 0.999,
     mansfield: round(series.mansfield[at]),
     vol20: round(volatility(close, at, 20)), vol60: round(vol60), atrPct: round(atr14 && close[at] ? atr14 / close[at] : null),
+    volYZ: round(yangZhang(series, at, 63)), volEwma: round(ewmaVolatility(daily252)), volPct: round(volPercentile(close, at), 1),
+    downsideVol: round(downsideVol), cvar95: round(cvar(daily252, 0.05)),
+    sortino6m: round(finite(r126) && downsideVol ? (Math.log1p(r126) * 2) / downsideVol : null, 3),
+    stopRisk: round(atr14 && close[at] ? (3 * atr14) / close[at] : null),
     riskAdj: round(finite(r126) && vol60 ? r126 / (vol60 * Math.sqrt(0.5)) : null),
-    corr63: round(correlation(window(series.daily, at, 63), window(benchmark.daily, at, 63)), 3),
+    corr63: round(corr63, 3),
     corr126: round(correlation(window(series.daily, at, 126), window(benchmark.daily, at, 126)), 3),
-    corr252: round(correlation(dailyA, dailyB), 3),
-    beta: round(c252 && c252.varB ? c252.cov / c252.varB : null, 3),
+    corr252: round(corr252, 3), corrShift: round(finite(corr63) && finite(corr252) ? corr63 - corr252 : null, 3),
+    downCorr: round(downsideCorrelation(series.daily, benchmark.daily, at, 252), 3),
+    beta: round(residual.beta ?? (c252 && c252.varB ? c252.cov / c252.varB : null), 3),
     upCapture: round(up.length > 20 ? mean(up.map(([x]) => x)) / mean(up.map(([, y]) => y)) : null, 3),
     downCapture: round(down.length > 20 ? mean(down.map(([x]) => x)) / mean(down.map(([, y]) => y)) : null, 3),
     extended: round(atr14 && finite(ema21) ? (close[at] - ema21) / atr14 : null, 2),
@@ -274,7 +291,8 @@ function metricsAt(entry, series, benchmark, at, dates) {
     cmf: round(vol ? mfv / vol : null, 3), udVolume: round(downVol ? upVol / downVol : null, 3),
     volumeSurge: round(n5 && n63 && dollar63 ? (dollar5 / n5) / (dollar63 / n63) : null, 3),
     dollarVolume: round(n63 ? dollar63 / n63 : null, 0),
-    rewardRisk: round(atr14 ? (high252 - close[at]) / (2 * atr14) : null, 2),
+    // Martin ratio (Ulcer performance index): a year of log return per unit of drawdown pain.
+    rewardRisk: round(finite(r252) && year.ulcer ? Math.log1p(r252) / Math.max(year.ulcer, 0.005) : null, 2),
     faberUp: series.monthEnd ? monthTrend(series, at, dates) : null,
   };
 }
@@ -417,6 +435,7 @@ export function computeIntermarket(barsBySymbol, { macro = null, benchmarkSymbol
     members.forEach((row, i) => { row.groupRank = ranks[i]; });
   }
   ranked.sort((a, b) => (b.score ?? -1) - (a.score ?? -1)).forEach((row, i) => { row.rank = i + 1; });
+  scoreRiskReward(ranked);
 
   // Score history (weekly, 26 weeks) for the bump chart and momentum of rank
   const historyWeeks = weeklyIdx.slice(-27);
@@ -466,6 +485,9 @@ export function computeIntermarket(barsBySymbol, { macro = null, benchmarkSymbol
       leaders: [...members].sort((a, b) => b.score - a.score).slice(0, 3).map(({ symbol }) => symbol),
       laggards: [...members].sort((a, b) => a.score - b.score).slice(0, 3).map(({ symbol }) => symbol),
       rrg: { quadrant, heading: headingOf(tail), tail },
+      riskScore: round(mean(members.map((row) => row.riskScore).filter(finite)), 1),
+      rewardScore: round(mean(members.map((row) => row.rewardScore).filter(finite)), 1),
+      avoidCount: members.filter((row) => row.rrQuadrant === 'avoid').length,
       spark: weeklyIdx.slice(-52).map((i) => round(line[i], 4)),
     };
   }).filter(Boolean).sort((a, b) => b.score - a.score);
@@ -558,6 +580,10 @@ export function computeIntermarket(barsBySymbol, { macro = null, benchmarkSymbol
     .sort((a, b) => a.scoreChange4w - b.scoreChange4w).slice(0, 12);
   const persistent = scored.filter((row) => row.scoreRank >= 85 && row.trend === 5 && row.rrg.quadrant === 'leading').sort((a, b) => b.score - a.score).slice(0, 12);
   const breakdowns = scored.filter((row) => row.trend != null && row.trend <= 1 && row.scoreChange4w < 0).sort((a, b) => a.score - b.score).slice(0, 12);
+  const avoid = scored.filter((row) => row.avoidReasons.length >= 2 || (row.rrQuadrant === 'avoid' && row.avoidReasons.length))
+    .sort((a, b) => b.avoidReasons.length - a.avoidReasons.length || a.rewardScore - b.rewardScore).slice(0, 15)
+    .map((row) => ({ symbol: row.symbol, name: row.name, group: row.group, riskScore: row.riskScore, rewardScore: row.rewardScore,
+      rrQuadrant: row.rrQuadrant, pctOfHigh: row.pctOfHigh, alpha6m: row.alpha6m, trend: row.trend, reasons: row.avoidReasons }));
   const pickRow = (row) => ({ symbol: row.symbol, name: row.name, group: row.group, score: row.score, scoreChange4w: row.scoreChange4w,
     quadrant: row.rrg.quadrant, trend: row.trend, r3m: row.r3m, extended: row.extended });
   const baseRates = stateBaseRates(ranked, seriesMap, benchmark, dates);
@@ -585,12 +611,53 @@ export function computeIntermarket(barsBySymbol, { macro = null, benchmarkSymbol
       dualMomentum: gem, trendBoard, pring, cyclePhase: { scores: phaseScores, unclear: phaseUnclear, top: phaseScores[0]?.phase ?? null, votes },
       defensiveWarning, macroLink },
     whatsNext: { emerging: emerging.map(pickRow), fading: fading.map(pickRow), persistent: persistent.map(pickRow), breakdowns: breakdowns.map(pickRow),
-      allocation, baseRates },
+      avoid, allocation, baseRates },
     correlation: { symbols: correlationSymbols, d63: corrMatrix(63), d252: corrMatrix(252) },
     coverage: { requested: ETF_UNIVERSE.length, loaded: universe.length, missing: ETF_UNIVERSE.filter(({ symbol }) => !(barsBySymbol[symbol] || []).length).map(({ symbol }) => symbol),
       insufficient: rows.filter((row) => row.insufficient).map(({ symbol }) => symbol),
       stale: universe.filter(({ symbol }) => barsBySymbol[symbol].at(-1)?.date < dates[at]).map(({ symbol }) => symbol) },
   };
+}
+
+// Separate momentum, strength, reward and risk scores (0-100 percentile blends across ranked ETFs), the reward/risk quadrant,
+// and plain-language reasons to avoid. Risk is absolute across asset classes: T-bills score lowest, leveraged themes highest.
+function scoreRiskReward(ranked) {
+  const blend = (parts) => {
+    const valid = parts.filter(([value]) => finite(value));
+    const weight = valid.reduce((sum, [, w]) => sum + w, 0);
+    return weight ? round(valid.reduce((sum, [value, w]) => sum + value * w, 0) / weight, 1) : null;
+  };
+  const rank = (pick) => { const ranks = percentileRanks(ranked.map(pick)); return new Map(ranked.map((row, i) => [row, ranks[i]])); };
+  const r = {
+    blend: rank((row) => row.blend), k13612: rank((row) => row.k13612), quality: rank((row) => row.trendQuality),
+    high: rank((row) => row.pctOfHigh), rel3m: rank((row) => row.rel3m), rel6m: rank((row) => row.rel6m), alpha6m: rank((row) => row.alpha6m),
+    vol: rank((row) => row.volYZ ?? row.vol60), tail: rank((row) => (finite(row.cvar95) ? -row.cvar95 : null)), ulcer: rank((row) => row.ulcer),
+    volPct: rank((row) => row.volPct), depth: rank((row) => (finite(row.maxDrawdown1y) ? -row.maxDrawdown1y : null)),
+    down: rank((row) => row.downCapture), beta: rank((row) => row.beta),
+  };
+  const spy = ranked.find((row) => row.symbol === 'SPY');
+  // T-bills are the hurdle: reward means beating cash. Cash itself sits at its high with no volatility, so it is labelled, not ranked.
+  const cash = ranked.find((row) => row.symbol === 'BIL');
+  for (const row of ranked) {
+    row.momentumScore = blend([[r.blend.get(row), 0.5], [r.k13612.get(row), 0.25], [r.quality.get(row), 0.25]]);
+    // Nearness to the 52-week high carries the most weight (George and Hwang 2004), then relative and beta-adjusted strength.
+    row.strengthScore = blend([[r.high.get(row), 0.35], [r.rel3m.get(row), 0.2], [r.rel6m.get(row), 0.2], [r.alpha6m.get(row), 0.25]]);
+    row.rewardScore = blend([[row.momentumScore, 0.5], [row.strengthScore, 0.5]]);
+    row.riskScore = blend([[r.vol.get(row), 0.2], [r.tail.get(row), 0.2], [r.ulcer.get(row), 0.15], [r.volPct.get(row), 0.15],
+      [r.depth.get(row), 0.1], [r.down.get(row), 0.1], [r.beta.get(row), 0.1]]);
+    row.belowCash = Boolean(cash && row !== cash && finite(cash.r6m) && finite(cash.r12m) && row.r6m < cash.r6m && row.r12m < cash.r12m);
+    if (row.belowCash && row.rewardScore >= 50) row.rewardScore = 49.9;
+    row.rrQuadrant = row === cash ? 'cash' : !finite(row.rewardScore) || !finite(row.riskScore) ? null
+      : row.rewardScore >= 50 ? (row.riskScore < 50 ? 'favor' : 'aggressive') : (row.riskScore < 50 ? 'shelter' : 'avoid');
+    const reasons = [];
+    if (row.vs200 < 0 && row.slope200 < 0) reasons.push('Below a falling 200-day average');
+    if (row.pctOfHigh < 0.85) reasons.push(`${Math.round((1 - row.pctOfHigh) * 100)}% below its 52-week high`);
+    if (row.alpha6m < -0.05 && row.residualMomentum < -0.5) reasons.push('Lagging SPY over 6 months after adjusting for beta');
+    if (row.volPct > 80 && row.vol20 > row.vol60) reasons.push('Volatility is high for this fund and rising');
+    if (row.downCapture > 1.25) reasons.push('Falls more than SPY on down days');
+    if (spy && row !== spy && finite(row.cvar95) && finite(spy.cvar95) && row.cvar95 < spy.cvar95 * 1.5 && row.trend <= 2) reasons.push('Heavy tail losses and a weak trend');
+    row.avoidReasons = reasons;
+  }
 }
 
 const stateKey = (quadrant, trend) => quadrant && trend != null ? `${quadrant}:${trend >= 4 ? 'strong' : trend >= 2 ? 'mixed' : 'weak'}` : null;

@@ -93,6 +93,35 @@ test('intermarket ranks the universe, rolls up groups, and reads ratios and regi
   assert.equal(result.correlation.d63.length, result.correlation.symbols.length);
 });
 
+test('intermarket scores risk and reward separately and explains what to avoid', () => {
+  const symbols = [...new Set(ETF_UNIVERSE.map(({ symbol }) => symbol))];
+  const bars = syntheticBars(symbols);
+  // ARKK falls steadily with growing swings: it must read as high risk, low reward, and be flagged to avoid.
+  let price = 80;
+  bars.ARKK = bars.SPY.map(({ date }, i) => {
+    price *= 1 - 0.0015 + Math.sin(i * 1.3) * (0.004 + i / 20000);
+    return { date, open: price * 1.002, high: price * 1.03, low: price * 0.97, close: price, adjClose: price, volume: 5000 };
+  });
+  const result = computeIntermarket(bars);
+  const ranked = result.rows.filter((row) => row.rank);
+  for (const field of ['pctOfHigh', 'atrOffHigh', 'rel3m', 'rel6m', 'alpha3m', 'alpha6m', 'residualMomentum', 'downCorr', 'corrShift',
+    'volYZ', 'volEwma', 'volPct', 'downsideVol', 'cvar95', 'ulcer', 'maxDrawdown1y', 'sortino6m', 'rewardRisk', 'stopRisk',
+    'momentumScore', 'strengthScore', 'rewardScore', 'riskScore']) {
+    assert.ok(ranked.filter((row) => Number.isFinite(row[field])).length > ranked.length * 0.9, field);
+  }
+  assert.ok(ranked.every((row) => row.riskScore >= 0 && row.riskScore <= 100 && row.pctOfHigh <= 1 && row.pctOfHigh > 0));
+  assert.ok(ranked.every((row) => ['favor', 'aggressive', 'shelter', 'avoid', 'cash'].includes(row.rrQuadrant) && Array.isArray(row.avoidReasons)));
+  assert.equal(ranked.find((row) => row.symbol === 'BIL').rrQuadrant, 'cash');
+  assert.ok(ranked.filter((row) => row.belowCash).every((row) => row.rewardScore < 50), 'reward must beat T-bills');
+  const arkk = ranked.find((row) => row.symbol === 'ARKK');
+  assert.equal(arkk.rrQuadrant, 'avoid');
+  assert.ok(arkk.riskScore > 80 && arkk.rewardScore < 20);
+  assert.ok(arkk.avoidReasons.length >= 2);
+  assert.ok(arkk.drawdown <= arkk.maxDrawdown1y || arkk.drawdown < -0.5, 'drawdown is measured from the full-history peak');
+  assert.ok(result.whatsNext.avoid.some((row) => row.symbol === 'ARKK' && row.reasons.length >= 2));
+  assert.ok(result.groupSummary.every((group) => Number.isFinite(group.riskScore) && Number.isFinite(group.rewardScore)));
+});
+
 test('intermarket explains when SPY history is too short', () => {
   assert.match(computeIntermarket({ SPY: [] }).error, /SPY history/);
 });

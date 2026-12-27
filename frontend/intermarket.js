@@ -5,7 +5,7 @@ import { bindHelpTooltips, chip, compact, dateLabel, empty, heading, helpTooltip
 const POLL_MS = 3000;
 const STYLE_ATTRIBUTE = 'data-intermarket-styles';
 
-export const TABS = [['next', "What's next"], ['rotation', 'Rotation'], ['groups', 'Groups'], ['heatmap', 'Heatmap'],
+export const TABS = [['next', "What's next"], ['risk', 'Risk & reward'], ['rotation', 'Rotation'], ['groups', 'Groups'], ['heatmap', 'Heatmap'],
   ['momentum', 'Rank momentum'], ['ratios', 'Ratios'], ['snapshot', 'Snapshot'], ['correlation', 'Correlation']];
 const TAB_KEYS = new Set(TABS.map(([key]) => key));
 
@@ -13,6 +13,14 @@ const QUADRANTS = {
   leading: { label: 'Leading', tone: 'green', order: 1 }, weakening: { label: 'Weakening', tone: 'amber', order: 2 },
   lagging: { label: 'Lagging', tone: 'red', order: 4 }, improving: { label: 'Improving', tone: 'blue', order: 3 },
 };
+// Reward/risk zones from the backend (rrQuadrant). Cash is T-bills, the hurdle.
+const RR = {
+  favor: { label: 'Favor', tone: 'green', text: 'Strong reward, lower risk' }, aggressive: { label: 'Aggressive', tone: 'amber', text: 'Strong reward, high risk' },
+  shelter: { label: 'Shelter', tone: 'blue', text: 'Weak reward, lower risk' }, avoid: { label: 'Avoid', tone: 'red', text: 'Weak reward, high risk' },
+  cash: { label: 'Cash', tone: 'muted', text: 'T-bills, the hurdle to beat' },
+};
+const RR_KEYS = ['favor', 'aggressive', 'shelter', 'avoid', 'cash'];
+const RR_SORT = { favor: 4, shelter: 3, aggressive: 2, avoid: 1, cash: 0 };
 const PHASES = [['early', 'Early cycle'], ['mid', 'Mid cycle'], ['late', 'Late cycle'], ['recession', 'Recession']];
 const PHASE_LABEL = Object.fromEntries(PHASES);
 const RRG_GROUPS = [['sector', 'Sectors'], ['industry', 'Industries'], ['style', 'Styles'], ['country', 'Countries'], ['bond', 'Bonds'],
@@ -34,6 +42,7 @@ const timeLabel = (value) => value && !Number.isNaN(Date.parse(value))
   ? new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value)) : '—';
 const quadrantChip = (quadrant) => QUADRANTS[quadrant]
   ? `<span class="im-quad im-${QUADRANTS[quadrant].tone}">${safe(QUADRANTS[quadrant].label)}</span>` : '<span class="muted">—</span>';
+const rrChip = (zone) => RR[zone] ? `<span class="im-quad im-${RR[zone].tone}">${safe(RR[zone].label)}</span>` : '<span class="muted">—</span>';
 const strength = (trend) => !numeric(trend) ? null : trend >= 4 ? 'strong' : trend >= 2 ? 'mixed' : 'weak';
 export const stateKey = (quadrant, trend) => quadrant && numeric(trend) ? `${quadrant}:${strength(trend)}` : null;
 
@@ -61,11 +70,27 @@ const POSITIVE = [28, 116, 84];
 const TOGETHER = [44, 78, 140];
 const OPPOSITE = [130, 96, 40];
 
+const mix = (end, weight) => `rgb(${NEUTRAL.map((channel, index) => Math.round(channel + (end[index] - channel) * weight)).join(', ')})`;
+
 export function divergingColor(value, limit, palette = 'gain') {
   if (!numeric(value) || !(limit > 0)) return 'transparent';
   const weight = Math.min(1, Math.abs(value) / limit);
-  const end = palette === 'corr' ? (value < 0 ? OPPOSITE : TOGETHER) : value < 0 ? NEGATIVE : POSITIVE;
-  return `rgb(${NEUTRAL.map((channel, index) => Math.round(channel + (end[index] - channel) * weight)).join(', ')})`;
+  return mix(palette === 'corr' ? (value < 0 ? OPPOSITE : TOGETHER) : value < 0 ? NEGATIVE : POSITIVE, weight);
+}
+
+/** Cut points for a risk metric: sign 1 when higher is riskier, -1 when lower (more negative) is riskier. */
+export function riskScale(values, sign = 1, low = 0.1, high = 0.9) {
+  const sorted = values.filter(numeric).map((value) => value * sign).sort((a, b) => a - b);
+  if (sorted.length < 2) return null;
+  const at = (quantile) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * quantile))];
+  return { lo: at(low), hi: at(high), sign };
+}
+
+/** Sequential neutral-to-red background for risk metrics. Low risk is neutral, never green. */
+export function riskColor(value, scale) {
+  if (!numeric(value) || !scale) return 'transparent';
+  const span = scale.hi - scale.lo;
+  return mix(NEGATIVE, span > 0 ? Math.max(0, Math.min(1, (value * scale.sign - scale.lo) / span)) : 0);
 }
 
 /** Symmetric limit from the given quantile of absolute values so one outlier does not wash out the scale. */
@@ -93,8 +118,8 @@ export function sparkline(values, { label, width = 120, height = 32, baseline = 
     <path d="${path}"/><circle cx="${x(lastIndex).toFixed(1)}" cy="${y(lastValue).toFixed(1)}" r="2"/></svg>`;
 }
 
-const bar = (value, max = 100, label = '') => numeric(value)
-  ? `<span class="im-bar" role="img" aria-label="${safe(label || number(value, 0))}"><i style="width:${Math.max(0, Math.min(100, (value / max) * 100)).toFixed(1)}%"></i></span>` : '';
+const bar = (value, max = 100, label = '', style = '') => numeric(value)
+  ? `<span class="im-bar${style ? ` ${style}` : ''}" role="img" aria-label="${safe(label || number(value, 0))}"><i style="width:${Math.max(0, Math.min(100, (value / max) * 100)).toFixed(1)}%"></i></span>` : '';
 
 // Gauge from -100 to 100 with a marker; color plus text.
 function gauge(value, label) {
@@ -237,8 +262,47 @@ function bumpChart(entries, { weeks = [], mode = 'rank', label }) {
 const QUADRANT_SORT = { leading: 4, improving: 3, weakening: 2, lagging: 1 };
 const DIR_VALUE = { up: 1, flat: 0, down: -1 };
 
-export const BANDS = [['score', 'Score'], ['returns', 'Returns'], ['trend', 'Trend'], ['rs', 'Relative strength'],
-  ['timing', 'Entry timing'], ['risk', 'Risk and correlation'], ['flow', 'Flow']];
+export const BANDS = [['score', 'Score'], ['rr', 'Reward and risk'], ['returns', 'Returns'], ['trend', 'Trend'], ['rs', 'Relative strength'],
+  ['timing', 'Entry timing'], ['risk', 'Volatility and tail'], ['corr', 'Correlation to SPY'], ['flow', 'Flow']];
+
+// Plain-language help for every reward and risk metric. "Higher is riskier" style direction is always stated.
+const HELP = {
+  rewardScore: 'Average of the momentum and strength scores, 0 to 100. 50 and above counts as strong reward. Capped below 50 when the fund trails T-bills over both 6 and 12 months.',
+  riskScore: '0 to 100, higher is riskier. Ranks every ETF on volatility 20%, tail loss 20%, Ulcer index 15%, volatility regime 15%, max drawdown 10%, down-day capture 10% and beta 10%. 50 and above is high risk.',
+  rrQuadrant: 'Favor: strong reward, lower risk. Aggressive: strong reward, high risk. Shelter: weak reward, lower risk. Avoid: weak reward, high risk. Cash: T-bills, the hurdle to beat.',
+  momentumScore: '0 to 100 rank of blended 1 to 12-month momentum, weighted momentum and how steady the trend is. Higher is stronger.',
+  strengthScore: '0 to 100 rank of nearness to the 52-week high, return relative to SPY over 3 and 6 months, and beta-adjusted return. Higher is stronger.',
+  pctOfHigh: 'Price as a share of its 52-week closing high. 100% is at the high. Far below the high is a warning sign.',
+  atrOffHigh: 'Distance below the 52-week high in units of normal daily range (ATR), so calm and wild funds compare fairly. Bigger is worse.',
+  daysSinceHigh: 'Trading days since the 52-week closing high. A long wait means the high is getting stale.',
+  rel3m: 'Return relative to SPY over 3 months (log scale). Above zero beat SPY, below zero lagged.',
+  rel6m: 'Return relative to SPY over 6 months (log scale). Above zero beat SPY, below zero lagged.',
+  alpha3m: 'Return vs SPY over 3 months after adjusting for beta, so a fund gets no credit just for swinging more. Below zero is a lag.',
+  alpha6m: 'Return vs SPY over 6 months after adjusting for beta, so a fund gets no credit just for swinging more. Below zero is a lag.',
+  residualMomentum: 'How steadily the fund beat SPY after beta over 6 months, per unit of noise (annualized information ratio). Below -0.5 is a steady laggard.',
+  corr63: 'Correlation of daily returns with SPY over a quarter (63 days). 1 moves in step, 0 is unrelated, below 0 moves opposite. Not good or bad by itself.',
+  corr126: 'Correlation of daily returns with SPY over half a year (126 days). 1 moves in step, 0 is unrelated, below 0 moves opposite.',
+  corr252: 'Correlation of daily returns with SPY over a year (252 days). 1 moves in step, 0 is unrelated, below 0 moves opposite.',
+  downCorr: 'Correlation with SPY on SPY down days only. This is the protection that matters. Below 0.3 is marked as a diversifier: it tends to hold up when stocks fall.',
+  corrShift: 'Quarter correlation minus 1-year correlation. Positive means it moves more with stocks lately, so it diversifies less than before.',
+  beta: 'How much it moves for each 1% move in SPY. Above 1 swings more than the market, which is more risk.',
+  upCapture: 'Average move on SPY up days relative to SPY. Above 1 gains more than SPY when stocks rise.',
+  downCapture: 'Average move on SPY down days relative to SPY. Above 1 falls harder than SPY. Higher is riskier.',
+  vol20: 'Annualized 20-day volatility of daily closes. Higher means bigger swings.',
+  vol60: 'Annualized 60-day volatility of daily closes. Higher means bigger swings.',
+  volYZ: 'Annualized 63-day volatility from open, high, low and close (Yang-Zhang). Catches gaps and intraday swings. Higher is riskier.',
+  volEwma: 'Annualized volatility that weights recent days most (RiskMetrics). Reacts fast to new turbulence. Higher is riskier.',
+  volPct: 'Today\'s 21-day volatility ranked against this fund\'s own last 3 years, 0 to 100. Above 80 is unusually turbulent for it. Below 20 is calm.',
+  downsideVol: 'Annualized volatility of down days only (semi-deviation). Higher means sharper drops.',
+  cvar95: 'Average of the worst 5% of daily returns over the last year: a typical very bad day. More negative is riskier.',
+  ulcer: 'Ulcer index: depth and length of drawdowns over a year in one number. Higher means more time spent under water.',
+  maxDrawdown1y: 'Biggest fall from a peak to a low in the last year. More negative is riskier.',
+  drawdown: 'Distance below the highest close in the full price history. More negative is deeper under water.',
+  sortino6m: '6-month return per unit of downside volatility. Higher is better. Below 0 lost money.',
+  rewardRisk: 'Martin ratio: 12-month return divided by the Ulcer index. Return earned per unit of drawdown pain. Higher is better. Below 0 lost money.',
+  stopRisk: 'A 3-ATR volatility stop as a share of price: roughly what you give up if a normal stop is hit. Higher is riskier.',
+  atrPct: '14-day average true range as a share of price: the normal daily swing. Higher is riskier.',
+};
 
 export const COLUMNS = [
   { key: 'rank', label: 'Rank', band: 'score', kind: 'int', ascending: true, help: 'Composite rank across the universe. 1 is best. Duplicates are not ranked.' },
@@ -246,6 +310,11 @@ export const COLUMNS = [
   { key: 'groupRank', label: 'In group', band: 'score', kind: 'score', help: 'Percentile of the score inside its own group.' },
   { key: 'scoreChange4w', label: 'Δ 4W', band: 'score', kind: 'delta', help: 'Change in weekly score over 4 weeks.' },
   { key: 'scoreChange13w', label: 'Δ 13W', band: 'score', kind: 'delta', help: 'Change in weekly score over 13 weeks.' },
+  { key: 'rewardScore', label: 'Reward', band: 'rr', kind: 'score', help: HELP.rewardScore },
+  { key: 'riskScore', label: 'Risk', band: 'rr', kind: 'risk', help: HELP.riskScore },
+  { key: 'rrQuadrant', label: 'Zone', band: 'rr', kind: 'rrq', value: (row) => RR_SORT[row.rrQuadrant] ?? null, help: HELP.rrQuadrant },
+  { key: 'momentumScore', label: 'Momentum', band: 'rr', kind: 'score', help: HELP.momentumScore },
+  { key: 'strengthScore', label: 'Strength', band: 'rr', kind: 'score', help: HELP.strengthScore },
   { key: 'r1d', label: '1D', band: 'returns', kind: 'pct' }, { key: 'r1w', label: '1W', band: 'returns', kind: 'pct' },
   { key: 'r1m', label: '1M', band: 'returns', kind: 'pct' }, { key: 'r3m', label: '3M', band: 'returns', kind: 'pct' },
   { key: 'r6m', label: '6M', band: 'returns', kind: 'pct' }, { key: 'r12m', label: '12M', band: 'returns', kind: 'pct' },
@@ -266,22 +335,40 @@ export const COLUMNS = [
   { key: 'rsNewHigh', label: 'RS high', band: 'rs', kind: 'bool', help: 'Relative strength line at a 52-week high.' },
   { key: 'quadrant', label: 'Rotation', band: 'rs', kind: 'quadrant', value: (row) => QUADRANT_SORT[row.rrg?.quadrant] ?? null },
   { key: 'offHigh', label: 'Off high', band: 'rs', kind: 'pct', help: 'Distance below the 52-week closing high.' },
+  { key: 'pctOfHigh', label: '% of high', band: 'rs', kind: 'high', help: HELP.pctOfHigh },
+  { key: 'atrOffHigh', label: 'ATRs off', band: 'rs', kind: 'num1', risk: 1, help: HELP.atrOffHigh },
+  { key: 'daysSinceHigh', label: 'Days since high', band: 'rs', kind: 'int', help: HELP.daysSinceHigh },
   { key: 'rangePos', label: '52W range', band: 'rs', kind: 'share', help: 'Position in the 52-week range. 100% is at the high.' },
+  { key: 'rel3m', label: 'Rel 3M', band: 'rs', kind: 'pct', help: HELP.rel3m }, { key: 'rel6m', label: 'Rel 6M', band: 'rs', kind: 'pct', help: HELP.rel6m },
+  { key: 'alpha3m', label: 'Alpha 3M', band: 'rs', kind: 'pct', help: HELP.alpha3m }, { key: 'alpha6m', label: 'Alpha 6M', band: 'rs', kind: 'pct', help: HELP.alpha6m },
+  { key: 'residualMomentum', label: 'Resid. mom.', band: 'rs', kind: 'num2', help: HELP.residualMomentum },
   { key: 'blend', label: 'Blend mom.', band: 'rs', kind: 'pct', help: 'Average of 1, 3, 6, 9 and 12-month returns.' },
   { key: 'k13612', label: '13612W', band: 'rs', kind: 'pct', help: 'Keller weighted momentum: 12×1M + 4×3M + 2×6M + 12M, divided by 4.' },
   { key: 'mom12_1', label: '12-1 mom.', band: 'rs', kind: 'pct', help: '12-month return skipping the latest month.' },
   { key: 'extended', label: 'Extension', band: 'timing', kind: 'extended', help: 'Distance from the 21-day EMA in ATR units. Above 3 is stretched; below -3 is washed out.' },
-  { key: 'rewardRisk', label: 'Reward/risk', band: 'timing', kind: 'num1', help: 'Room back to the 52-week high divided by a 2-ATR stop.' },
-  { key: 'drawdown', label: 'Drawdown', band: 'timing', kind: 'pct' },
-  { key: 'atrPct', label: 'ATR %', band: 'timing', kind: 'pctPlain', help: '14-day average true range as a share of price.' },
-  { key: 'vol20', label: 'Vol 20D', band: 'risk', kind: 'pctPlain', help: 'Annualized 20-day historical volatility.' },
-  { key: 'vol60', label: 'Vol 60D', band: 'risk', kind: 'pctPlain', help: 'Annualized 60-day historical volatility.' },
-  { key: 'beta', label: 'Beta', band: 'risk', kind: 'num2' },
-  { key: 'corr63', label: 'Corr 3M', band: 'risk', kind: 'corr', help: 'Correlation of daily returns with SPY.' },
-  { key: 'corr126', label: 'Corr 6M', band: 'risk', kind: 'corr' }, { key: 'corr252', label: 'Corr 1Y', band: 'risk', kind: 'corr' },
-  { key: 'upCapture', label: 'Up capt.', band: 'risk', kind: 'num2', help: 'Average move on SPY up days relative to SPY.' },
-  { key: 'downCapture', label: 'Down capt.', band: 'risk', kind: 'num2', help: 'Average move on SPY down days relative to SPY. Lower is better.' },
-  { key: 'riskAdj', label: 'Risk-adj.', band: 'risk', kind: 'num2', help: '6-month return divided by 6-month volatility.' },
+  { key: 'stopRisk', label: 'Stop risk', band: 'timing', kind: 'pctPlain', risk: 1, help: HELP.stopRisk },
+  { key: 'atrPct', label: 'ATR %', band: 'timing', kind: 'pctPlain', risk: 1, help: HELP.atrPct },
+  { key: 'vol20', label: 'Vol 20D', band: 'risk', kind: 'pctPlain', risk: 1, help: HELP.vol20 },
+  { key: 'vol60', label: 'Vol 60D', band: 'risk', kind: 'pctPlain', risk: 1, help: HELP.vol60 },
+  { key: 'volYZ', label: 'YZ vol', band: 'risk', kind: 'pctPlain', risk: 1, help: HELP.volYZ },
+  { key: 'volEwma', label: 'EWMA vol', band: 'risk', kind: 'pctPlain', risk: 1, help: HELP.volEwma },
+  { key: 'volPct', label: 'Vol pctl', band: 'risk', kind: 'volpct', help: HELP.volPct },
+  { key: 'downsideVol', label: 'Down vol', band: 'risk', kind: 'pctPlain', risk: 1, help: HELP.downsideVol },
+  { key: 'cvar95', label: 'CVaR 95%', band: 'risk', kind: 'pctPlain', risk: -1, help: HELP.cvar95 },
+  { key: 'ulcer', label: 'Ulcer', band: 'risk', kind: 'pctPlain', risk: 1, help: HELP.ulcer },
+  { key: 'maxDrawdown1y', label: 'Max DD 1Y', band: 'risk', kind: 'pctPlain', risk: -1, help: HELP.maxDrawdown1y },
+  { key: 'drawdown', label: 'Drawdown', band: 'risk', kind: 'pctPlain', risk: -1, help: HELP.drawdown },
+  { key: 'rewardRisk', label: 'Martin', band: 'risk', kind: 'martin', help: HELP.rewardRisk },
+  { key: 'sortino6m', label: 'Sortino 6M', band: 'risk', kind: 'num2', help: HELP.sortino6m },
+  { key: 'riskAdj', label: 'Risk-adj.', band: 'risk', kind: 'num2', help: '6-month return divided by 6-month volatility. Higher is better.' },
+  { key: 'beta', label: 'Beta', band: 'corr', kind: 'num2', risk: 1, help: HELP.beta },
+  { key: 'corr63', label: 'Corr 3M', band: 'corr', kind: 'corr', help: HELP.corr63 },
+  { key: 'corr126', label: 'Corr 6M', band: 'corr', kind: 'corr', help: HELP.corr126 },
+  { key: 'corr252', label: 'Corr 1Y', band: 'corr', kind: 'corr', help: HELP.corr252 },
+  { key: 'downCorr', label: 'Down-day', band: 'corr', kind: 'downcorr', help: HELP.downCorr },
+  { key: 'corrShift', label: 'Corr shift', band: 'corr', kind: 'num2', help: HELP.corrShift },
+  { key: 'upCapture', label: 'Up capt.', band: 'corr', kind: 'num2', help: HELP.upCapture },
+  { key: 'downCapture', label: 'Down capt.', band: 'corr', kind: 'num2', risk: 1, help: HELP.downCapture },
   { key: 'cmf', label: 'Money flow', band: 'flow', kind: 'flow', help: 'Chaikin money flow over 21 days (-1 to 1). Positive means closes near the highs on volume: "big money" accumulating.' },
   { key: 'udVolume', label: 'Up/down vol.', band: 'flow', kind: 'ratio', help: 'Volume on up days divided by volume on down days, 50 days.' },
   { key: 'volumeSurge', label: 'Vol. surge', band: 'flow', kind: 'ratio', help: '5-day dollar volume relative to the 63-day average.' },
@@ -290,21 +377,31 @@ export const COLUMNS = [
 const COLUMN = new Map(COLUMNS.map((column) => [column.key, column]));
 
 export const PRESETS = {
-  overview: { label: 'Overview', keys: ['rank', 'score', 'scoreChange4w', 'r1m', 'r3m', 'r12m', 'trend', 'direction', 'vs200', 'ex3m', 'quadrant', 'offHigh', 'extended', 'vol60', 'corr126', 'cmf'] },
+  overview: { label: 'Overview', keys: ['rank', 'score', 'scoreChange4w', 'rewardScore', 'riskScore', 'rrQuadrant', 'r1m', 'r3m', 'r12m', 'trend', 'direction', 'vs200', 'ex3m', 'quadrant', 'offHigh', 'extended', 'vol60', 'corr126', 'cmf'] },
   trend: { label: 'Trend', keys: ['score', 'trend', 'direction', 'vs20', 'vs50', 'vs200', 'slope50', 'slope200', 'faberUp', 'r2', 'upWeeks'] },
   rs: { label: 'Relative strength', keys: ['rank', 'score', 'groupRank', 'scoreChange13w', 'ex1m', 'ex3m', 'ex6m', 'mansfield', 'rsNewHigh', 'quadrant', 'offHigh', 'rangePos', 'blend', 'k13612', 'mom12_1'] },
-  risk: { label: 'Risk', keys: ['score', 'extended', 'rewardRisk', 'drawdown', 'atrPct', 'vol20', 'vol60', 'beta', 'corr63', 'corr126', 'corr252', 'upCapture', 'downCapture', 'riskAdj'] },
+  risk: { label: 'Risk', keys: ['score', 'rewardScore', 'riskScore', 'rrQuadrant', 'pctOfHigh', 'rel3m', 'rel6m', 'volYZ', 'volPct', 'cvar95', 'ulcer', 'maxDrawdown1y', 'rewardRisk',
+    'beta', 'corr63', 'corr126', 'corr252', 'downCorr', 'downCapture'] },
   flow: { label: 'Flow', keys: ['score', 'r1w', 'r1m', 'cmf', 'udVolume', 'volumeSurge', 'dollarVolume'] },
   all: { label: 'All', keys: COLUMNS.map(({ key }) => key) },
 };
 
 const columnValue = (column, row) => column.value ? column.value(row) : row[column.key];
+const matchesQuery = (row, needle, groupLabels) => !needle
+  || [row.symbol, row.name, row.sector, row.region, groupLabels[row.group]].some((text) => String(text || '').toLowerCase().includes(needle));
 
 /** Filter rows by text query, group and duplicate flag. */
 export function filterRows(rows, { query = '', group = 'all', hideDuplicates = true } = {}, groupLabels = {}) {
   const needle = query.trim().toLowerCase();
-  return rows.filter((row) => (group === 'all' || row.group === group) && (!hideDuplicates || !row.duplicateOf)
-    && (!needle || [row.symbol, row.name, row.sector, row.region, groupLabels[row.group]].some((text) => String(text || '').toLowerCase().includes(needle))));
+  return rows.filter((row) => (group === 'all' || row.group === group) && (!hideDuplicates || !row.duplicateOf) && matchesQuery(row, needle, groupLabels));
+}
+
+/** Rows for the risk lens: ranked ETFs only, by group ('core' = everything but industries), reward/risk zone and text. */
+export function riskRows(rows, { group = 'core', quad = 'all', query = '' } = {}, groupLabels = {}) {
+  const needle = query.trim().toLowerCase();
+  return rows.filter((row) => !row.duplicateOf && !row.insufficient
+    && (group === 'all' || (group === 'core' ? row.group !== 'industry' : row.group === group))
+    && (quad === 'all' || row.rrQuadrant === quad) && matchesQuery(row, needle, groupLabels));
 }
 
 /** Sort rows by a column key; missing values always sort last. */
@@ -320,15 +417,60 @@ export function sortRows(rows, key, direction = 'desc') {
   });
 }
 
+/** Color scales per column: symmetric limits for returns, low/high cut points for risk metrics. */
+function columnScales(columns, rows) {
+  return Object.fromEntries(columns.flatMap((column) => column.kind === 'pct' ? [[column.key, symmetricLimit(rows.map((row) => row[column.key]))]]
+    : column.risk ? [[column.key, riskScale(rows.map((row) => row[column.key]), column.risk)]] : []));
+}
+
+/** Plain text of a cell value (already safe to insert as HTML). */
+function plainText(column, row) {
+  const raw = row[column.key];
+  switch (column.kind) {
+    case 'pct': return pct(raw);
+    case 'pctPlain': return numeric(raw) ? percent(raw * 100, 1) : '—';
+    case 'score': case 'risk': return scoreText(raw);
+    case 'delta': return signed(raw, 0);
+    case 'share': case 'high': return share(raw);
+    case 'bool': return raw == null ? '—' : raw ? 'Yes' : 'No';
+    case 'quadrant': return safe(QUADRANTS[row.rrg?.quadrant]?.label || '—');
+    case 'rrq': return safe(RR[row.rrQuadrant]?.label || '—');
+    case 'money': return compact(raw, true);
+    case 'trend': return numeric(raw) ? `${raw} of 5` : '—';
+    case 'int': return numeric(raw) ? String(raw) : '—';
+    case 'num1': case 'extended': return number(raw, 1);
+    case 'volpct': return number(raw, 0);
+    case 'ratio': return numeric(raw) ? `${number(raw, 2)}×` : '—';
+    default: return number(raw, 2);
+  }
+}
+
+const flag = (text, style = '', title = '') => `<span class="im-flag${style ? ` ${style}` : ''}"${title ? ` title="${safe(title)}"` : ''}>${safe(text)}</span>`;
+const DIVERSIFIER = 0.3;
+
+// Small 0-100 gauge for the volatility regime: neutral at calm, red at turbulent, with a marker and printed value.
+const volGauge = (value) => numeric(value)
+  ? `<span class="im-vpct" role="img" aria-label="${safe(`Volatility percentile ${number(value, 0)} of 100`)}"><i style="left:${Math.max(0, Math.min(100, value)).toFixed(1)}%"></i></span>` : '';
+
 function cell(column, row, scales) {
   const value = columnValue(column, row);
   const raw = row[column.key];
+  if (column.risk) {
+    const scale = scales[column.key];
+    return `<td class="num${scale ? ' im-heat' : ''}"${scale ? ` style="--im-cell:${riskColor(raw, scale)}"` : ''}>${plainText(column, row)}</td>`;
+  }
   switch (column.kind) {
     case 'int': return `<td class="num">${numeric(raw) ? raw : '<span class="muted">—</span>'}</td>`;
     case 'score': return `<td class="num im-scorecell">${bar(raw, 100, `${column.label} ${scoreText(raw)} of 100`)}<span>${scoreText(raw)}</span></td>`;
+    case 'risk': return `<td class="num im-scorecell">${bar(raw, 100, `${column.label} ${scoreText(raw)} of 100, higher is riskier`, 'risk')}<span>${scoreText(raw)}</span></td>`;
+    case 'rrq': return `<td>${rrChip(row.rrQuadrant)}${row.belowCash ? flag('Below cash', 'warning', 'Trails T-bills over both 6 and 12 months') : ''}</td>`;
+    case 'high': return `<td class="num im-scorecell">${bar(numeric(raw) ? raw * 100 : null, 100, `${share(raw)} of the 52-week high`)}<span>${share(raw)}</span></td>`;
+    case 'volpct': return `<td class="num im-scorecell">${volGauge(raw)}<span>${number(raw, 0)}</span>${raw > 80 ? flag('High', 'danger', 'Unusually turbulent for this fund') : raw < 20 ? flag('Calm', 'info') : ''}</td>`;
+    case 'downcorr': return `<td class="num im-heat" style="--im-cell:${divergingColor(raw, 1, 'corr')}">${number(raw, 2)}${numeric(raw) && raw < DIVERSIFIER ? flag('Diversifier', 'info', 'Low correlation on SPY down days') : ''}</td>`;
+    case 'martin': return `<td class="num im-heat" style="--im-cell:${divergingColor(raw, 3)}">${number(raw, 2)}</td>`;
     case 'delta': return `<td class="num ${tone(raw)}">${signed(raw, 0)}</td>`;
     case 'pct': return `<td class="num im-heat" style="--im-cell:${divergingColor(raw, scales[column.key])}">${pct(raw)}</td>`;
-    case 'pctPlain': return `<td class="num">${numeric(raw) ? percent(raw * 100, 1) : '—'}</td>`;
+    case 'pctPlain': return `<td class="num">${plainText(column, row)}</td>`;
     case 'trend': return `<td>${trendDots(raw)}</td>`;
     case 'dirs': return `<td class="im-dirs">${arrow(row.dirShort, 'Short')}${arrow(row.dirMid, 'Intermediate')}${arrow(row.dirLong, 'Long')}</td>`;
     case 'bool': return `<td>${raw == null ? '<span class="muted">—</span>' : raw ? '<span class="positive">Yes</span>' : '<span class="muted">No</span>'}</td>`;
@@ -337,8 +479,8 @@ function cell(column, row, scales) {
     case 'share': return `<td class="num im-scorecell">${bar(numeric(raw) ? raw * 100 : null, 100, share(raw))}<span>${share(raw)}</span></td>`;
     case 'quadrant': return `<td>${quadrantChip(row.rrg?.quadrant)}</td>`;
     case 'extended': {
-      const flag = raw > 3 ? ' <span class="im-flag warning">Stretched</span>' : raw < -3 ? ' <span class="im-flag info">Washed out</span>' : '';
-      return `<td class="num">${number(raw, 1)}${flag}</td>`;
+      const stretch = raw > 3 ? ' <span class="im-flag warning">Stretched</span>' : raw < -3 ? ' <span class="im-flag info">Washed out</span>' : '';
+      return `<td class="num">${number(raw, 1)}${stretch}</td>`;
     }
     case 'corr': return `<td class="num im-heat" style="--im-cell:${divergingColor(raw, 1, 'corr')}">${number(raw, 2)}</td>`;
     case 'flow': return `<td class="num im-heat" style="--im-cell:${divergingColor(raw, 0.4)}">${number(raw, 2)}</td>`;
@@ -346,6 +488,14 @@ function cell(column, row, scales) {
     case 'money': return `<td class="num">${compact(raw, true)}</td>`;
     default: return `<td>${safe(value)}</td>`;
   }
+}
+
+/** Sortable column header with a plain-language help tooltip. */
+function headerCell(column, { action, sort, direction, first = false, prefix }) {
+  const state = sort === column.key ? direction === 'asc' ? 'ascending' : 'descending' : 'none';
+  return `<th scope="col" aria-sort="${state}"${first ? ' class="im-band-start"' : ''}><span class="im-th">
+    <button type="button" class="im-sort" data-action="${action}" data-value="${column.key}">${safe(column.label)}${sort === column.key ? icon(direction === 'asc' ? 'up' : 'down') : ''}</button>${
+    column.help ? helpTooltip(`${prefix}-${column.key}`, column.label, column.help) : ''}</span></th>`;
 }
 
 // ---------- page sections ----------
@@ -462,6 +612,8 @@ function whatsNextTab(a) {
   const regime = a.regime || {};
   const topGroups = (a.groupSummary || []).slice(0, 3).map(({ label }) => label);
   const allocation = [...(next.allocation || [])].sort((x, y) => (y.score ?? -1) - (x.score ?? -1));
+  const zones = zoneCounts(a.rows || []);
+  const avoidNames = (next.avoid || []).slice(0, 5).map(({ symbol }) => symbol);
   const reading = [
     regime.canary?.posture && `Canary posture is <strong>${safe(regime.canary.posture)}</strong>; dual momentum holds <strong>${safe(regime.dualMomentum?.pick || '—')}</strong>.`,
     numeric(a.riskAppetite) && `Intermarket ratios read <strong class="${tone(a.riskAppetite)}">${signed(a.riskAppetite, 0)}</strong> on risk appetite.`,
@@ -469,16 +621,19 @@ function whatsNextTab(a) {
     topGroups.length && `Strongest groups: <strong>${safe(topGroups.join(', '))}</strong>.`,
     regime.defensiveWarning?.triggered && `<span class="im-amber-text">${safe(regime.defensiveWarning.text)}</span>`,
     regime.macroLink?.verdict && `Macro regime (${safe(regime.macroLink.label)}) is <strong>${safe(regime.macroLink.verdict)}</strong> by market leadership.`,
+    zones.favor + zones.aggressive + zones.shelter + zones.avoid > 0 && `Reward vs risk: <strong class="positive">${zones.favor} favor</strong>, ${zones.aggressive} aggressive, ${zones.shelter} shelter, <strong class="negative">${zones.avoid} avoid</strong>.${
+      avoidNames.length ? ` Avoid first: <strong>${safe(avoidNames.join(', '))}</strong>.` : ''} <button type="button" class="text-link" data-action="im-tab" data-value="risk">See the risk map</button>`,
   ].filter(Boolean);
   return `<div class="im-next">
     <section class="panel panel-body im-reading" aria-labelledby="im-reading-title"><h2 id="im-reading-title">The 3 to 6 month picture</h2>
       <ul>${reading.map((line) => `<li>${line}</li>`).join('')}</ul>
-      <p class="muted">Lists come from rotation direction, trend and 4-week score change. Use them to shortlist, then check the chart and your own plan.</p></section>
+      <p class="muted">Buy-side lists come from rotation direction, trend and 4-week score change. The Avoid list comes from risk checks. Use them to shortlist, then check the chart and your own plan.</p></section>
     <div class="im-pickgrid">
       ${pickList('Emerging leaders', 'Improving quadrant, heading up-right, trend 3+ and score rising.', next.emerging, 'No ETF meets every emerging test right now.')}
       ${pickList('Persistent leaders', 'Top 15% score, full trend and leading quadrant.', next.persistent, 'No persistent leaders right now.')}
       ${pickList('Fading', 'Weakening quadrant or a sharp 4-week score drop while still above 50.', next.fading, 'Nothing is fading.')}
       ${pickList('Breakdowns', 'Trend 0-1 and score falling. Avoid or reduce.', next.breakdowns, 'No breakdowns.')}
+      ${next.avoid ? avoidCard(a, next.avoid) : ''}
     </div>
     <div class="im-next-bottom">
       <article class="panel panel-body im-allocation"><h3>Asset-class strength ${helpTooltip('im-help-alloc', 'asset-class strength', 'Group score: 60% median member score plus 40% breadth (share above the 50 and 200-day averages and beating SPY over 3 months).')}</h3>
@@ -554,6 +709,10 @@ function groupsTab(a) {
       <dl class="im-returns">${[['1M', group.r1m], ['3M', group.r3m], ['6M', group.r6m], ['12M', group.r12m]].map(([label, value]) => `<div><dt>${label}</dt><dd class="${tone(value)}">${pct(value, 1)}</dd></div>`).join('')}</dl>
       <ul class="im-breadth" aria-label="${safe(`${group.label} breadth`)}">${[['Above 50D', group.breadth?.above50], ['Above 200D', group.breadth?.above200], ['Beating SPY 3M', group.breadth?.beatingSpy3m], ['Uptrend 4+', group.breadth?.uptrend]]
         .map(([label, value]) => `<li><span>${label}</span>${bar(numeric(value) ? value * 100 : null, 100, `${label} ${share(value)}`)}<span class="num">${share(value)}</span></li>`).join('')}</ul>
+      ${numeric(group.riskScore) || numeric(group.rewardScore) ? `<ul class="im-breadth" aria-label="${safe(`${group.label} reward and risk`)}">
+        <li><span>Reward score</span>${bar(group.rewardScore, 100, `Reward score ${scoreText(group.rewardScore)}`, 'reward')}<span class="num">${scoreText(group.rewardScore)}</span></li>
+        <li><span>Risk score</span>${bar(group.riskScore, 100, `Risk score ${scoreText(group.riskScore)}, higher is riskier`, 'risk')}<span class="num">${scoreText(group.riskScore)}</span></li></ul>
+        <p class="im-leaders"><span class="${group.avoidCount ? 'negative' : 'muted'}">${group.avoidCount ?? 0} to avoid</span></p>` : ''}
       <p class="im-leaders"><span class="muted">Leaders</span> ${leaderChips(group.leaders, 'up')}</p>
       <p class="im-leaders"><span class="muted">Laggards</span> ${leaderChips(group.laggards, 'down')}</p>
       <button type="button" class="text-link" data-action="im-group-snapshot" data-value="${safe(group.key)}">See all ${safe(group.label.toLowerCase())}</button>
@@ -662,7 +821,7 @@ function snapshotTable(a, state) {
   const columns = COLUMNS.filter(({ key }) => PRESETS[snap.preset].keys.includes(key));
   const { list, labels } = snapshotRows(a, state);
   const ranked = list.filter((row) => !row.insufficient);
-  const scales = Object.fromEntries(columns.filter(({ kind }) => kind === 'pct').map(({ key }) => [key, symmetricLimit(ranked.map((row) => row[key]))]));
+  const scales = columnScales(columns, ranked);
   const bands = BANDS.map(([key, label]) => [key, label, columns.filter(({ band }) => band === key).length]).filter(([, , span]) => span);
   const groupScore = new Map((a.groupSummary || []).map((group) => [group.key, group]));
   const expanded = new Set(state.snap.expanded);
@@ -688,8 +847,8 @@ function snapshotTable(a, state) {
   return `<p class="muted im-count" role="status">${list.length} of ${(a.rows || []).length} ETFs${snap.grouped ? ' · grouped by asset class' : ''}</p>
     <div class="table-scroll im-snapshot" role="region" aria-label="ETF snapshot table" tabindex="0"><table>
       <thead>${bands.length > 1 ? `<tr class="im-bands"><th class="im-sym" scope="col"></th>${bands.map(([, label, count]) => `<th scope="colgroup" colspan="${count}">${safe(label)}</th>`).join('')}</tr>` : ''}
-      <tr><th scope="col" class="im-sym" aria-sort="${sortState('symbol')}">ETF</th>${columns.map((column, index) => `<th scope="col" aria-sort="${sortState(column.key)}"${index && columns[index - 1].band !== column.band ? ' class="im-band-start"' : ''}>
-        <button type="button" class="im-sort" data-action="im-snap-sort" data-value="${column.key}"${column.help ? ` title="${safe(column.help)}"` : ''}>${safe(column.label)}${snap.sort === column.key ? icon(snap.direction === 'asc' ? 'up' : 'down') : ''}</button></th>`).join('')}</tr></thead>
+      <tr><th scope="col" class="im-sym" aria-sort="${sortState('symbol')}">ETF</th>${columns.map((column, index) => headerCell(column, { action: 'im-snap-sort', sort: snap.sort, direction: snap.direction,
+        first: index > 0 && columns[index - 1].band !== column.band, prefix: 'im-snap-help' })).join('')}</tr></thead>
       <tbody>${body || `<tr><td colspan="${span}" class="muted">No ETFs match these filters.</td></tr>`}</tbody></table></div>`;
 }
 
@@ -698,13 +857,7 @@ function detailRow(a, row, span) {
   const base = row.baseRate;
   const url = tradingViewUrl(row.symbol);
   const groupLabel = (a.groups || []).find(({ key: value }) => value === row.group)?.label || row.group;
-  const metrics = COLUMNS.filter(({ kind }) => !['dirs'].includes(kind)).map((column) => {
-    const raw = row[column.key];
-    const text = column.kind === 'pct' ? pct(raw) : column.kind === 'pctPlain' ? (numeric(raw) ? percent(raw * 100, 1) : '—') : column.kind === 'score' || column.kind === 'delta' ? (column.kind === 'delta' ? signed(raw, 0) : scoreText(raw))
-      : column.kind === 'share' ? share(raw) : column.kind === 'bool' ? (raw == null ? '—' : raw ? 'Yes' : 'No') : column.kind === 'quadrant' ? safe(QUADRANTS[row.rrg?.quadrant]?.label || '—')
-        : column.kind === 'money' ? compact(raw, true) : column.kind === 'trend' ? (numeric(raw) ? `${raw} of 5` : '—') : column.kind === 'int' ? (numeric(raw) ? String(raw) : '—') : number(raw, 2);
-    return `<div><dt>${safe(column.label)}</dt><dd>${text}</dd></div>`;
-  }).join('');
+  const metrics = COLUMNS.filter(({ kind }) => kind !== 'dirs').map((column) => `<div><dt>${safe(column.label)}</dt><dd>${plainText(column, row)}</dd></div>`).join('');
   return `<tr class="im-detail"><td colspan="${span}"><div class="im-detail-grid">
     <div class="im-detail-head"><h3>${safe(row.symbol)} <span class="muted">${safe(row.name)}</span></h3>
       <p class="muted">${safe([groupLabel, row.sector, row.region].filter(Boolean).join(' · '))}${row.duplicateOf ? ` · Same exposure as ${safe(row.duplicateOf)}, not ranked` : ''}</p>
@@ -717,6 +870,7 @@ function detailRow(a, row, span) {
       <dl class="im-dl"><dt>3M median vs SPY</dt><dd class="${tone(base.d63.median)}">${pct(base.d63.median)}</dd><dt>3M edge vs all</dt><dd class="${tone(base.d63.edge)}">${pct(base.d63.edge)}</dd>
       <dt>Beat SPY</dt><dd>${share(base.d63.positive)}</dd><dt>Bad case (10th pct)</dt><dd class="negative">${pct(base.d63.p10)}</dd>
       <dt>6M median vs SPY</dt><dd class="${tone(base.d126?.median)}">${pct(base.d126?.median)}</dd></dl><p class="muted">Small edges. A base rate, not a forecast.</p>` : '<p class="muted">No base rate for this state.</p>'}</div>
+    ${riskBlock(row)}
     <dl class="im-metrics">${metrics}</dl></div></td></tr>`;
 }
 
@@ -764,8 +918,253 @@ function footer(response, a) {
       <li>Score (0-100) blends 1/3/6/9/12-month momentum, relative strength vs SPY, the five-point trend check, distance from the 52-week high and trend stability, ranked across the universe. Duplicate ETFs are shown but not ranked.</li>
       <li>Rotation uses a weekly approximation of the JdK RS-Ratio and RS-Momentum with 14-week normalization. 100 is the SPY line.</li>
       <li>Cycle phase compares sector leadership with Fidelity's historical sector returns by phase. Pring stages use the trends of bonds (IEF), stocks (SPY) and commodities (DBC).</li>
+      <li>Reward score averages momentum and strength ranks. Risk score ranks Yang-Zhang volatility 20%, tail loss (CVaR 95%) 20%, Ulcer index 15%, volatility regime 15%, 1-year max drawdown 10%, down-day capture 10% and beta 10%. Both rank every ETF across all asset classes, so T-bills sit at the safe end. Funds that trail T-bills over 6 and 12 months are capped below 50 on reward.</li>
       <li>Base rates pool every ETF in the universe over about six years. Overlap and survivorship make them descriptive, not predictive.</li>
     </ul></details></footer>`;
+}
+
+// ---------- reward and risk ----------
+
+const RISK_GROUPS = [['core', 'All but industries'], ['sector', 'Sectors'], ['industry', 'Industries'], ['style', 'Styles'], ['country', 'Countries'],
+  ['bond', 'Bonds'], ['commodity', 'Commodities'], ['currency', 'Currencies'], ['realestate', 'Real estate'], ['theme', 'Themes'], ['index', 'Indexes'], ['all', 'All']];
+const RISK_GROUP_KEYS = new Set(RISK_GROUPS.map(([key]) => key));
+const RISK_ORDER = [['risky', 'Riskiest first'], ['safe', 'Safest first']];
+const AVOID_NOTE = 'Each reason is a simple check. Below a falling 200-day average: the long trend is down. Far below the 52-week high: deep in a drawdown. '
+  + 'Lagging SPY after beta: weak even after allowing for its swings. High and rising volatility: turbulent for this fund and getting worse. '
+  + 'Falls more than SPY on down days: no protection. Heavy tail losses with a weak trend: big bad days and nothing holding it up. '
+  + 'Two or more reasons, or one reason inside the Avoid zone, puts a fund on this list.';
+
+const RISK_TABLE = [
+  ['Position', [['pctOfHigh', '% of high'], ['atrOffHigh', 'ATRs off']]],
+  ['Relative to SPY', [['rel3m', 'Rel 3M'], ['rel6m', 'Rel 6M'], ['alpha6m', 'Alpha 6M']]],
+  ['Correlation to SPY', [['corr63', 'Qtr'], ['corr126', 'Semi'], ['corr252', 'Year'], ['downCorr', 'Down-day']]],
+  ['Volatility', [['volYZ', 'YZ vol'], ['volPct', 'Vol pctl'], ['downsideVol', 'Down vol']]],
+  ['Tail and drawdown', [['cvar95', 'CVaR 95%'], ['ulcer', 'Ulcer'], ['maxDrawdown1y', 'Max DD 1Y']]],
+  ['Reward/risk', [['rewardRisk', 'Martin'], ['stopRisk', 'Stop risk']]],
+  ['Scores', [['momentumScore', 'Mom.'], ['strengthScore', 'Strength'], ['rewardScore', 'Reward'], ['riskScore', 'Risk'], ['rrQuadrant', 'Zone']]],
+];
+const RISK_COLUMNS = RISK_TABLE.flatMap(([band, list]) => list.map(([key, label]) => ({ ...COLUMN.get(key), label, band })));
+const RISK_COLUMN_KEYS = new Set(RISK_COLUMNS.map(({ key }) => key));
+
+const groupLabelMap = (a) => Object.fromEntries((a.groups || []).map(({ key, label }) => [key, label]));
+const riskOrder = (risk) => risk.sort === 'riskScore' ? (risk.direction === 'asc' ? 'safe' : 'risky') : '';
+
+/** Count ranked ETFs in each reward/risk zone. */
+export function zoneCounts(rows) {
+  const counts = Object.fromEntries(RR_KEYS.map((key) => [key, 0]));
+  for (const row of rows) if (!row.duplicateOf && !row.insufficient && counts[row.rrQuadrant] != null) counts[row.rrQuadrant]++;
+  return counts;
+}
+
+const LABEL_OFFSETS = [[8, 4, 'start'], [-8, 4, 'end'], [6, -8, 'start'], [-6, -8, 'end'], [6, 16, 'start'], [-6, 16, 'end']];
+
+/** Greedy label placement: highest priority first, try a few spots around the point, skip when every spot collides. */
+export function placeLabels(items, { max = 12, bounds = null, reserved = [], charWidth = 6.8, lineHeight = 12 } = {}) {
+  const boxes = [...reserved]; const placed = new Map();
+  const collides = (box) => boxes.some((other) => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1]);
+  const outside = (box) => bounds && (box[0] < bounds[0] || box[1] < bounds[1] || box[2] > bounds[2] || box[3] > bounds[3]);
+  for (const item of [...items].sort((a, b) => b.priority - a.priority)) {
+    if (placed.size >= max) break;
+    const width = String(item.text).length * charWidth + 4;
+    for (const [dx, dy, anchor] of LABEL_OFFSETS) {
+      const x = item.x + dx; const y = item.y + dy;
+      const box = [anchor === 'start' ? x - 1 : x - width, y - lineHeight + 2, anchor === 'start' ? x + width : x + 1, y + 3];
+      if (outside(box) || collides(box)) continue;
+      boxes.push(box); placed.set(item.id, { x, y, anchor });
+      break;
+    }
+  }
+  return placed;
+}
+
+function rrMap(rows, cash, { label }) {
+  const width = 720; const height = 470;
+  const m = { top: 12, right: 14, bottom: 40, left: 48 };
+  const [left, right, top, bottom] = [m.left, width - m.right, m.top, height - m.bottom];
+  const clamp = (value) => Math.max(0, Math.min(100, value));
+  const x = (value) => left + (clamp(value) / 100) * (right - left);
+  const y = (value) => bottom - (clamp(value) / 100) * (bottom - top);
+  const cx = x(50); const cy = y(50);
+  const rect = (key, x1, y1, x2, y2) => `<rect class="im-rr-bg im-${RR[key].tone}" x="${x1.toFixed(1)}" y="${y1.toFixed(1)}" width="${(x2 - x1).toFixed(1)}" height="${(y2 - y1).toFixed(1)}"/>`;
+  const corners = [['favor', left + 10, top + 18, 'start'], ['aggressive', right - 10, top + 18, 'end'], ['shelter', left + 10, bottom - 22, 'start'], ['avoid', right - 10, cy + 18, 'end']];
+  const reserved = corners.map(([, px, py, anchor]) => anchor === 'start' ? [px - 2, py - 14, px + 150, py + 17] : [px - 150, py - 14, px + 2, py + 17]);
+  const ticks = [0, 25, 50, 75, 100].map((value) => `<line class="im-grid" x1="${x(value).toFixed(1)}" x2="${x(value).toFixed(1)}" y1="${top}" y2="${bottom}"/>
+    <text class="im-axis" x="${x(value).toFixed(1)}" y="${bottom + 14}" text-anchor="middle">${value}</text>
+    <line class="im-grid" x1="${left}" x2="${right}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}"/>
+    <text class="im-axis" x="${left - 6}" y="${(y(value) + 4).toFixed(1)}" text-anchor="end">${value}</text>`).join('');
+  let cashMark = '';
+  if (cash && numeric(cash.riskScore) && numeric(cash.rewardScore)) {
+    const [px, py] = [x(cash.riskScore), y(cash.rewardScore)];
+    const text = `Cash hurdle (${cash.symbol})`;
+    const description = `${cash.symbol} ${cash.name}: cash hurdle, reward ${scoreText(cash.rewardScore)}, risk ${scoreText(cash.riskScore)}`;
+    reserved.push([px - 8, py - 8, px + 12 + text.length * 6.8, py + 8]);
+    cashMark = `<g class="im-rr-cash" data-im-rr="${safe(cash.symbol)}" tabindex="0" role="img" aria-label="${safe(description)}"><title>${safe(description)}</title>
+      <path d="M${px.toFixed(1)} ${(py - 7).toFixed(1)}L${(px + 7).toFixed(1)} ${py.toFixed(1)}L${px.toFixed(1)} ${(py + 7).toFixed(1)}L${(px - 7).toFixed(1)} ${py.toFixed(1)}Z"/>
+      <text x="${(px + 11).toFixed(1)}" y="${(py + 4).toFixed(1)}">${safe(text)}</text></g>`;
+  }
+  const points = rows.map((row) => ({ row, px: x(row.riskScore), py: y(row.rewardScore) }));
+  const placed = placeLabels(points.map(({ row, px, py }) => ({ id: row.symbol, x: px, y: py, text: row.symbol, priority: Math.abs(row.rewardScore - row.riskScore) })),
+    { max: 12, bounds: [left, top, right, bottom], reserved });
+  const dots = points.map(({ row, px, py }) => {
+    const zone = RR[row.rrQuadrant];
+    const description = `${row.symbol} ${row.name}: ${zone?.label || 'Unclassified'}, reward ${scoreText(row.rewardScore)}, risk ${scoreText(row.riskScore)}${row.avoidReasons?.length ? `, ${row.avoidReasons.length} warning signs` : ''}`;
+    return `<g class="im-rr-point im-${zone?.tone || 'muted'}" data-im-rr="${safe(row.symbol)}" tabindex="0" role="img" aria-label="${safe(description)}"><title>${safe(description)}</title>
+      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5"/>${placed.has(row.symbol) ? '' : `<text class="im-rr-hover" x="${(px + 8).toFixed(1)}" y="${(py + 4).toFixed(1)}">${safe(row.symbol)}</text>`}</g>`;
+  }).join('');
+  const labels = points.filter(({ row }) => placed.has(row.symbol)).map(({ row }) => {
+    const spot = placed.get(row.symbol);
+    return `<text class="im-rr-label" x="${spot.x.toFixed(1)}" y="${spot.y.toFixed(1)}" text-anchor="${spot.anchor}">${safe(row.symbol)}</text>`;
+  }).join('');
+  return `<svg class="im-rr" viewBox="0 0 ${width} ${height}" role="group" aria-label="${safe(label)}">
+    ${rect('favor', left, top, cx, cy)}${rect('aggressive', cx, top, right, cy)}${rect('shelter', left, cy, cx, bottom)}${rect('avoid', cx, cy, right, bottom)}
+    ${ticks}
+    <line class="im-rr-mid" x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${top}" y2="${bottom}"/><line class="im-rr-mid" x1="${left}" x2="${right}" y1="${cy.toFixed(1)}" y2="${cy.toFixed(1)}"/>
+    ${corners.map(([key, px, py, anchor]) => `<text class="im-rr-qlabel im-${RR[key].tone}" x="${px}" y="${py}" text-anchor="${anchor}">${RR[key].label}</text>
+      <text class="im-rr-qsub" x="${px}" y="${py + 13}" text-anchor="${anchor}">${safe(RR[key].text)}</text>`).join('')}
+    <text class="im-axis-title" x="${(left + right) / 2}" y="${height - 6}" text-anchor="middle">Risk score: riskier to the right →</text>
+    <text class="im-axis-title" transform="translate(13 ${(top + bottom) / 2}) rotate(-90)" text-anchor="middle">Reward score: stronger upward →</text>
+    ${cashMark}<g class="im-rr-dots">${dots}</g><g class="im-rr-labels" aria-hidden="true">${labels}</g></svg>`;
+}
+
+function reasonChips(reasons) {
+  return reasons?.length ? `<ul class="im-reasons" aria-label="Reasons to be careful">${reasons.map((reason) => `<li class="im-reason">${safe(reason)}</li>`).join('')}</ul>`
+    : '<p class="muted">No warning signs.</p>';
+}
+
+const RR_DETAIL_EMPTY = '<p class="muted">Hover or focus a dot to see its risk details.</p><p class="muted">The diamond is T-bills, the cash hurdle. A fund that trails T-bills over both 6 and 12 months is capped below 50 on reward.</p>';
+
+function rrDetail(a, symbol) {
+  const row = (a.rows || []).find((item) => item.symbol === symbol);
+  if (!row) return RR_DETAIL_EMPTY;
+  const cells = [
+    ['% of 52-week high', share(row.pctOfHigh)], ['ATRs off high', number(row.atrOffHigh, 1)],
+    ['Rel 3M vs SPY', pct(row.rel3m), tone(row.rel3m)], ['Rel 6M vs SPY', pct(row.rel6m), tone(row.rel6m)], ['Alpha 6M', pct(row.alpha6m), tone(row.alpha6m)],
+    ['Corr Qtr / Semi / Year', `${number(row.corr63, 2)} / ${number(row.corr126, 2)} / ${number(row.corr252, 2)}`],
+    ['Down-day corr', `${number(row.downCorr, 2)}${numeric(row.downCorr) && row.downCorr < DIVERSIFIER ? ' (diversifier)' : ''}`],
+    ['YZ volatility', plainText(COLUMN.get('volYZ'), row)], ['Vol percentile', `${number(row.volPct, 0)} of 100`],
+    ['CVaR 95%', plainText(COLUMN.get('cvar95'), row)], ['Max drawdown 1Y', plainText(COLUMN.get('maxDrawdown1y'), row)],
+    ['Martin ratio', number(row.rewardRisk, 2)],
+  ];
+  return `<h3>${safe(row.symbol)} <span class="muted">${safe(row.name)}</span></h3>
+    <p class="im-rr-scores">${rrChip(row.rrQuadrant)} <span class="num">Reward ${scoreText(row.rewardScore)}</span> <span class="num negative">Risk ${scoreText(row.riskScore)}</span>${row.belowCash ? ` ${chip('Trails T-bills', 'warning')}` : ''}</p>
+    <dl class="im-dl">${cells.map(([label, text, cls]) => `<dt>${safe(label)}</dt><dd${cls ? ` class="${cls}"` : ''}>${text}</dd>`).join('')}</dl>
+    ${reasonChips(row.avoidReasons)}
+    <button type="button" class="text-link" data-action="im-focus" data-value="${safe(row.symbol)}">Open in snapshot</button>`;
+}
+
+function rrStrip(rows, quad) {
+  const counts = zoneCounts(rows);
+  const button = (key, label, total, toneName, text = '') => `<button type="button" class="im-rr-count${toneName ? ` im-${toneName}` : ''}" data-action="im-rr-quad" data-value="${key}" aria-pressed="${quad === key}"${text ? ` title="${safe(text)}"` : ''}>
+    <b>${safe(label)}</b> <span class="num">${total}</span>${text ? `<small>${safe(text)}</small>` : ''}</button>`;
+  return `<div class="im-rr-strip" role="group" aria-label="Filter the risk table by zone">${button('all', 'All', rows.length, '', 'Every zone')}${
+    RR_KEYS.map((key) => button(key, RR[key].label, counts[key], RR[key].tone, RR[key].text)).join('')}</div>`;
+}
+
+/** Avoid list: equal weight to the buy-side lists, every reason shown as a chip. */
+function avoidCard(a, items, { explain = true, limit = 8 } = {}) {
+  const labels = groupLabelMap(a);
+  const item = (entry) => avoidItem(entry, labels);
+  const shown = (items || []).slice(0, limit); const more = (items || []).slice(limit);
+  return `<article class="panel panel-body im-pickcard im-avoidcard"><h3>Avoid ${helpTooltip('im-help-avoid', 'avoid list', 'Funds with two or more warning signs, or a warning sign inside the Avoid zone (weak reward, high risk). Sorted by the number of signs. This is the what-to-skip list.')}</h3>
+    <p class="muted">Weak reward with high risk, or several warning signs. Across all groups.</p>
+    ${shown.length ? `<ol class="im-avoidlist">${shown.map(item).join('')}</ol>${more.length ? `<details class="im-avoid-more"><summary>Show ${more.length} more</summary><ol class="im-avoidlist" start="${limit + 1}">${more.map(item).join('')}</ol></details>` : ''}` : '<p class="muted">Nothing meets the avoid tests right now.</p>'}
+    ${explain ? `<details class="im-avoid-explain"><summary>What the reasons mean</summary><p>${safe(AVOID_NOTE)}</p></details>` : ''}</article>`;
+}
+
+function avoidItem(item, labels) {
+  return `<li>
+      <div class="im-avoid-head"><button type="button" class="im-pick" data-action="im-focus" data-value="${safe(item.symbol)}" aria-label="${safe(`Show ${item.symbol} ${item.name} in the snapshot table`)}">
+        <b>${safe(item.symbol)}</b><span>${safe(item.name)}</span></button>
+        <span class="im-avoid-scores"><span class="risk" title="Risk score, higher is riskier">Risk <b>${scoreText(item.riskScore)}</b></span><span title="Reward score, higher is stronger">Reward <b>${scoreText(item.rewardScore)}</b></span></span></div>
+      <div class="im-avoid-meta">${rrChip(item.rrQuadrant)}<span>${safe(labels[item.group] || item.group || '')}</span><span title="Share of the 52-week high">${share(item.pctOfHigh)} of high</span>
+        <span class="${tone(item.alpha6m)}" title="Beta-adjusted return vs SPY over 6 months">Alpha 6M ${pct(item.alpha6m)}</span>${trendDots(item.trend)}</div>
+      ${reasonChips(item.reasons)}</li>`;
+}
+
+function favorCard(rows, groupLabel) {
+  return `<article class="panel panel-body im-pickcard im-favorcard"><h3>Best reward for the risk ${helpTooltip('im-help-favor', 'favor list', 'Funds in the Favor zone (strong reward, lower risk), ranked by how far reward exceeds risk.')}</h3>
+    <p class="muted">Favor zone, ranked by reward minus risk. ${safe(groupLabel)}.</p>
+    ${rows.length ? `<ol class="im-avoidlist">${rows.map((row) => `<li>
+      <div class="im-avoid-head"><button type="button" class="im-pick" data-action="im-focus" data-value="${safe(row.symbol)}" aria-label="${safe(`Show ${row.symbol} ${row.name} in the snapshot table`)}">
+        <b>${safe(row.symbol)}</b><span>${safe(row.name)}</span></button>
+        <span class="im-avoid-scores"><span class="reward" title="Reward score, higher is stronger">Reward <b>${scoreText(row.rewardScore)}</b></span><span title="Risk score, higher is riskier">Risk <b>${scoreText(row.riskScore)}</b></span></span></div>
+      <div class="im-avoid-meta"><span title="Share of the 52-week high">${share(row.pctOfHigh)} of high</span><span class="${tone(row.alpha6m)}" title="Beta-adjusted return vs SPY over 6 months">Alpha 6M ${pct(row.alpha6m)}</span>
+        <span title="Martin ratio: 12-month return per unit of drawdown pain">Martin ${number(row.rewardRisk, 1)}</span>${trendDots(row.trend)}</div></li>`).join('')}</ol>`
+      : '<p class="muted">No fund in this group is in the Favor zone.</p>'}</article>`;
+}
+
+function riskTable(a, state) {
+  const risk = state.risk;
+  const labels = groupLabelMap(a);
+  const rows = sortRows(riskRows(a.rows || [], risk, labels), risk.sort, risk.direction);
+  // One absolute scale across every ranked ETF, so red means risky in any group.
+  const scales = columnScales(RISK_COLUMNS, riskRows(a.rows || [], { group: 'all' }));
+  const bands = RISK_TABLE.map(([label, list]) => `<th scope="colgroup" colspan="${list.length}">${safe(label)}</th>`).join('');
+  const header = RISK_COLUMNS.map((column, index) => headerCell(column, { action: 'im-risk-sort', sort: risk.sort, direction: risk.direction,
+    first: index > 0 && RISK_COLUMNS[index - 1].band !== column.band, prefix: 'im-risk-help' })).join('');
+  const body = rows.map((row) => `<tr data-im-risk-row="${safe(row.symbol)}"><th scope="row" class="im-sym">
+      <button type="button" class="im-expand" data-action="im-focus" data-value="${safe(row.symbol)}" aria-label="${safe(`Open ${row.symbol} ${row.name} in the snapshot table`)}"><b>${safe(row.symbol)}</b></button><span class="im-name">${safe(row.name)}</span></th>
+    ${RISK_COLUMNS.map((column, index) => cell(column, row, scales).replace(/^<td class="/, index > 0 && RISK_COLUMNS[index - 1].band !== column.band ? '<td class="im-band-start ' : '<td class="')).join('')}</tr>`).join('');
+  const zone = risk.quad === 'all' ? 'every zone' : `${RR[risk.quad]?.label} zone`;
+  return `<p class="muted im-count" role="status">${rows.length} ETFs · ${safe(RISK_GROUPS.find(([key]) => key === risk.group)?.[1] || '')} · ${safe(zone)}</p>
+    <div class="table-scroll im-snapshot im-risktable" role="region" aria-label="Risk table" tabindex="0"><table>
+      <thead><tr class="im-bands"><th class="im-sym" scope="col"></th>${bands}</tr>
+      <tr><th scope="col" class="im-sym">ETF</th>${header}</tr></thead>
+      <tbody>${body || `<tr><td colspan="${RISK_COLUMNS.length + 1}" class="muted">No ETFs match these filters.</td></tr>`}</tbody></table></div>
+    <p class="muted im-legend">Red cells are riskier, measured across every ETF, so a calm bond fund and a wild crypto fund share one scale. Correlation is blue when it moves with SPY and amber when it moves opposite: not good or bad by itself. Returns are green above and red below SPY.</p>`;
+}
+
+function groupRiskBars(a) {
+  const net = (group) => (group.rewardScore ?? 0) - (group.riskScore ?? 0);
+  const groups = (a.groupSummary || []).filter((group) => numeric(group.riskScore) || numeric(group.rewardScore)).sort((x, y) => net(y) - net(x));
+  if (!groups.length) return '';
+  return `<section class="panel panel-body im-grouprisk" aria-labelledby="im-grouprisk-title">
+    <h2 id="im-grouprisk-title" class="im-section-title">Groups: reward vs risk ${helpTooltip('im-help-grouprisk', 'group reward and risk', 'Average reward and risk score of the funds in each group, plus how many sit on the avoid side. Best balance of reward over risk first.')}</h2>
+    <p class="muted">Average member scores. Green is reward, red is risk. Best balance first.</p>
+    <ul class="im-gr-list">${groups.map((group) => `<li><span class="im-gr-name">${safe(group.label)}</span>
+      <span class="im-gr-bar"><span class="im-gr-tag">Reward</span>${bar(group.rewardScore, 100, `${group.label} reward score ${scoreText(group.rewardScore)}`, 'reward')}<span class="num">${scoreText(group.rewardScore)}</span></span>
+      <span class="im-gr-bar"><span class="im-gr-tag">Risk</span>${bar(group.riskScore, 100, `${group.label} risk score ${scoreText(group.riskScore)}`, 'risk')}<span class="num">${scoreText(group.riskScore)}</span></span>
+      <span class="num ${group.avoidCount ? 'negative' : 'muted'}">${group.avoidCount ?? 0} to avoid</span>
+      ${RISK_GROUP_KEYS.has(group.key) ? `<button type="button" class="text-link" data-action="im-rr-group" data-value="${safe(group.key)}" aria-label="${safe(`Show ${group.label} on the risk map`)}">Show</button>` : '<span></span>'}</li>`).join('')}</ul></section>`;
+}
+
+function riskTab(a, state) {
+  const risk = state.risk;
+  const inGroup = riskRows(a.rows || [], { group: risk.group });
+  const cash = (a.rows || []).find((row) => row.rrQuadrant === 'cash');
+  const points = inGroup.filter((row) => row.rrQuadrant && row.rrQuadrant !== 'cash' && numeric(row.rewardScore) && numeric(row.riskScore));
+  const groupLabel = RISK_GROUPS.find(([key]) => key === risk.group)?.[1] || risk.group;
+  const favor = inGroup.filter((row) => row.rrQuadrant === 'favor').sort((x, y) => (y.rewardScore - y.riskScore) - (x.rewardScore - x.riskScore)).slice(0, 10);
+  return `<div class="im-risk">
+    <section class="panel panel-body" aria-labelledby="im-rr-title">
+      <header class="panel-head"><div><h2 id="im-rr-title">Reward vs risk ${helpTooltip('im-help-rrmap', 'reward vs risk map', `Reward: ${HELP.rewardScore} Risk: ${HELP.riskScore}`)}</h2>
+        <p class="muted">Each dot is an ETF. Higher is stronger reward (momentum and strength). Further right is more risk (volatility, tail loss, drawdown, beta). Top-left is where to be. Bottom-right is what to avoid.</p></div></header>
+      <nav class="im-subnav" aria-label="Risk map group">${segment('im-rr-group', RISK_GROUPS, risk.group)}</nav>
+      ${points.length ? `<div class="im-rrg-layout"><div class="im-rrg-wrap">${rrMap(points, cash, { label: `Reward score against risk score for ${groupLabel}` })}</div>
+        <aside class="im-rrg-detail im-rr-detail" data-im-rr-detail aria-live="polite">${RR_DETAIL_EMPTY}</aside></div>`
+        : empty('No reward and risk scores', `No ${groupLabel.toLowerCase()} have reward and risk scores yet.`)}
+      ${rrStrip(inGroup, risk.quad)}
+    </section>
+    <div class="im-riskpair">${favorCard(favor, groupLabel)}${avoidCard(a, a.whatsNext?.avoid || [])}</div>
+    <section class="panel panel-body" aria-labelledby="im-risktable-title">
+      <header class="panel-head"><div><h2 id="im-risktable-title">Risk table</h2><p class="muted">Position, relative strength, correlation, volatility and drawdown for every ranked ETF. Click a column to sort.</p></div>
+        <div class="actions">${segment('im-risk-order', RISK_ORDER, riskOrder(risk))}</div></header>
+      <div class="im-toolbar">
+        <label class="im-control im-search"><span>Search</span><input type="search" data-im-input="risk-query" value="${safe(risk.query)}" placeholder="Symbol, name, sector or country" aria-label="Search the risk table"></label>
+        <label class="im-control"><span>Group</span><select data-im-input="risk-group">${RISK_GROUPS.map(([key, label]) => option(key, label, risk.group)).join('')}</select></label>
+        <div class="im-control"><span>Zone</span>${segment('im-rr-quad', [['all', 'All'], ...RR_KEYS.map((key) => [key, RR[key].label])], risk.quad)}</div>
+      </div>
+      <div data-im-risk-table>${riskTable(a, state)}</div></section>
+    ${groupRiskBars(a)}
+  </div>`;
+}
+
+function riskBlock(row) {
+  const scores = [['Reward', row.rewardScore, 'reward'], ['Risk', row.riskScore, 'risk'], ['Momentum', row.momentumScore, ''], ['Strength', row.strengthScore, '']];
+  return `<div class="im-riskblock"><h4>Reward and risk</h4>
+    <p>${rrChip(row.rrQuadrant)}${row.belowCash ? ` ${chip('Trails T-bills', 'warning')}` : ''}</p>
+    <ul class="im-breadth">${scores.map(([label, value, cls]) => `<li><span>${label}</span>${bar(value, 100, `${label} score ${scoreText(value)} of 100`, cls)}<span class="num">${scoreText(value)}</span></li>`).join('')}</ul>
+    <h4>Reasons to be careful</h4>${reasonChips(row.avoidReasons)}</div>`;
 }
 
 // ---------- state ----------
@@ -779,6 +1178,8 @@ function initialState(env) {
   state.snap = { preset: 'overview', sort: 'rank', direction: 'asc', query: '', group: 'all', hideDuplicates: true, grouped: true, expanded: [], ...state.snap };
   state.heat = { group: 'sector', sort: 'r3m', direction: 'desc', ...state.heat };
   state.bump = { group: 'sector', mode: 'rank', ...state.bump };
+  state.risk = { group: 'core', quad: 'all', query: '', sort: 'riskScore', direction: 'desc', ...state.risk };
+  if (!RISK_GROUP_KEYS.has(state.risk.group)) state.risk.group = 'core';
   state.ratioFilter ||= 'all';
   state.corrWindow ||= 'd63';
   return state;
@@ -802,7 +1203,7 @@ function wait(ms, signal) {
   });
 }
 
-const TAB_RENDERERS = { next: whatsNextTab, rotation: rotationTab, groups: groupsTab, heatmap: heatmapTab, momentum: momentumTab,
+const TAB_RENDERERS = { next: whatsNextTab, risk: riskTab, rotation: rotationTab, groups: groupsTab, heatmap: heatmapTab, momentum: momentumTab,
   ratios: ratiosTab, snapshot: snapshotTab, correlation: correlationTab };
 
 export async function render(env) {
@@ -926,7 +1327,7 @@ export async function render(env) {
       if (!TAB_KEYS.has(value)) return;
       state.tab = value;
       replaceParams({ tab: value === 'next' ? null : value });
-      root.querySelectorAll('[data-action="im-tab"]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.value === value)));
+      root.querySelectorAll('.im-tabs [data-action="im-tab"]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.value === value)));
       paintTab();
     },
     'im-rrg-group'(value) {
@@ -935,6 +1336,31 @@ export async function render(env) {
       replaceParams({ group: value === 'sector' ? null : value });
       paintTab();
       root.querySelector(`[data-action="im-rrg-group"][data-value="${value}"]`)?.focus();
+    },
+    'im-rr-group'(value) {
+      if (!RISK_GROUP_KEYS.has(value)) return;
+      state.risk.group = value;
+      if (state.tab === 'risk') paintTab(); else handlers['im-tab']('risk');
+      root.querySelector(`.im-subnav [data-action="im-rr-group"][data-value="${value}"]`)?.focus();
+    },
+    'im-rr-quad'(value) {
+      if (value !== 'all' && !RR[value]) return;
+      state.risk.quad = value === state.risk.quad ? 'all' : value;
+      paintRiskTable();
+      syncPressed('im-rr-quad', state.risk.quad);
+    },
+    'im-risk-sort'(value) {
+      if (!RISK_COLUMN_KEYS.has(value)) return;
+      if (state.risk.sort === value) state.risk.direction = state.risk.direction === 'asc' ? 'desc' : 'asc';
+      else { state.risk.sort = value; state.risk.direction = COLUMN.get(value).ascending ? 'asc' : 'desc'; }
+      paintRiskTable();
+      syncPressed('im-risk-order', riskOrder(state.risk));
+      root.querySelector(`[data-action="im-risk-sort"][data-value="${value}"]`)?.focus();
+    },
+    'im-risk-order'(value) {
+      Object.assign(state.risk, { sort: 'riskScore', direction: value === 'safe' ? 'asc' : 'desc' });
+      paintRiskTable();
+      syncPressed('im-risk-order', riskOrder(state.risk));
     },
     'im-rrg-tails'(value) { state.rrgTails = value === 'off' ? 'off' : 'on'; paintTab(); },
     'im-bump-mode'(value) { state.bump.mode = value === 'score' ? 'score' : 'rank'; paintTab(); },
@@ -991,14 +1417,30 @@ export async function render(env) {
   };
   function paintTable() {
     const node = root.querySelector('[data-im-table]');
-    if (node && response?.analysis) node.innerHTML = snapshotTable(response.analysis, state);
+    if (!node || !response?.analysis) return;
+    node.innerHTML = snapshotTable(response.analysis, state);
+    bindHelpTooltips(node);
   }
+  function paintRiskTable() {
+    const node = root.querySelector('[data-im-risk-table]');
+    if (!node || !response?.analysis) return;
+    node.innerHTML = riskTable(response.analysis, state);
+    bindHelpTooltips(node);
+  }
+  const syncPressed = (name, value) => root.querySelectorAll(`[data-action="${name}"]`).forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.value === value)));
   const inputs = {
     'snap-query'(control) { state.snap.query = control.value; paintTable(); },
     'snap-group'(control) { state.snap.group = control.value; paintTable(); },
     'snap-dup'(control) { state.snap.hideDuplicates = control.checked; paintTable(); },
     'snap-grouped'(control) { state.snap.grouped = control.checked; paintTable(); },
     'heat-group'(control) { state.heat.group = control.value; const node = root.querySelector('[data-im-heat]'); if (node) node.innerHTML = heatTable(response.analysis, state); },
+    'risk-query'(control) { state.risk.query = control.value; paintRiskTable(); },
+    'risk-group'(control) {
+      if (!RISK_GROUP_KEYS.has(control.value)) return;
+      state.risk.group = control.value;
+      paintTab();
+      root.querySelector('[data-im-input="risk-group"]')?.focus();
+    },
     'bump-group'(control) { state.bump.group = control.value; paintTab(); root.querySelector('[data-im-input="bump-group"]')?.focus(); },
   };
 
@@ -1017,10 +1459,13 @@ export async function render(env) {
     handler(control);
   };
   const showRrg = (event) => {
+    if (!response?.analysis) return;
     const point = event.target.closest?.('[data-im-rrg]');
     const detail = root.querySelector('[data-im-rrg-detail]');
-    if (!point || !detail || !response?.analysis) return;
-    detail.innerHTML = rrgDetail(response.analysis, state, point.dataset.imRrg);
+    if (point && detail) detail.innerHTML = rrgDetail(response.analysis, state, point.dataset.imRrg);
+    const dot = event.target.closest?.('[data-im-rr]');
+    const card = root.querySelector('[data-im-rr-detail]');
+    if (dot && card) card.innerHTML = rrDetail(response.analysis, dot.dataset.imRr);
   };
   root.addEventListener('click', onClick);
   toolsNode.addEventListener('click', onClick);

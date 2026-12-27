@@ -140,7 +140,7 @@ test('renders the regime strip, decision panel, groups and ranked snapshot rows,
   assert.match(first.textContent, /XLK.*Technology.*1.*91/s);
   assert.match(main.querySelector('[data-im-row="QTUM"]').textContent, /Insufficient history/);
   assert.match(main.querySelector('.im-grouprow').textContent, /US sectors.*3 shown.*group score 80/s);
-  assert.match(main.querySelector('.im-bands').textContent, /Score.*Returns.*Trend.*Relative strength.*Entry timing.*Risk and correlation.*Flow/s);
+  assert.match(main.querySelector('.im-bands').textContent, /Score.*Reward and risk.*Returns.*Trend.*Relative strength.*Entry timing.*Volatility and tail.*Correlation to SPY.*Flow/s);
 
   click(window, first.querySelector('[data-action="im-snap-expand"]'));
   assert.equal(first.querySelector('.im-expand').getAttribute('aria-expanded'), 'true');
@@ -212,7 +212,7 @@ test('snapshot sorting, filtering, presets and focus links re-render the table',
 
   click(window, main.querySelector('[data-action="im-snap-preset"][data-value="risk"]'));
   assert.equal(env.state.snap.preset, 'risk');
-  assert.match(main.querySelector('.im-snapshot thead').textContent, /Vol 60D.*Corr 3M/s);
+  assert.match(main.querySelector('.im-snapshot thead').textContent, /YZ vol.*Corr 3M/s);
   assert.doesNotMatch(main.querySelector('.im-snapshot thead').textContent, /YTD/);
 
   // Heatmap sorts by its own column headers and keeps the group filter.
@@ -355,4 +355,173 @@ test('pure helpers: color scale, rank history, RRG domain and sorting', async ()
   assert.deepEqual(sortRows(rows, 'r1m', 'asc').map(({ symbol }) => symbol), ['C', 'B', 'A']);
   assert.deepEqual(filterRows([{ symbol: 'EWJ', name: 'Japan', group: 'country', region: 'Developed' }, { symbol: 'X', name: 'Y', group: 'bond', duplicateOf: 'Z' }],
     { query: 'developed' }).map(({ symbol }) => symbol), ['EWJ']);
+});
+
+// ---------- risk lens ----------
+
+const RISK_DEFAULTS = {
+  pctOfHigh: 0.97, atrOffHigh: 1.1, daysSinceHigh: 5, rel3m: 0.02, rel6m: 0.03, alpha3m: 0.01, alpha6m: 0.02, residualMomentum: 0.5,
+  downCorr: 0.7, corrShift: 0.1, beta: 1, upCapture: 1, downCapture: 1, volYZ: 0.18, volEwma: 0.17, volPct: 40, downsideVol: 0.12,
+  cvar95: -0.025, ulcer: 0.03, maxDrawdown1y: -0.08, drawdown: -0.03, sortino6m: 1.2, rewardRisk: 3.1, stopRisk: 0.05,
+  momentumScore: 70, strengthScore: 66, rewardScore: 68, riskScore: 40, rrQuadrant: 'favor', belowCash: false, avoidReasons: [],
+};
+
+function riskPayload() {
+  const base = payload();
+  const patch = {
+    XLK: { rewardScore: 80, riskScore: 30, rrQuadrant: 'favor' },
+    XLU: { rewardScore: 30, riskScore: 20, rrQuadrant: 'shelter', downCorr: 0.1, corr63: 0.3 },
+    XLE: { rewardScore: 70, riskScore: 75, rrQuadrant: 'aggressive', volPct: 92, volYZ: 0.42, cvar95: -0.06 },
+    TLT: { rewardScore: 20, riskScore: 85, rrQuadrant: 'avoid', pctOfHigh: 0.7, volYZ: 0.3, cvar95: -0.04, maxDrawdown1y: -0.3, belowCash: true,
+      avoidReasons: ['Below a falling 200-day average', '<img src=x onerror=alert(1)> 30% below its 52-week high'] },
+  };
+  base.rows = base.rows.map((item) => item.insufficient || item.duplicateOf ? item : { ...item, ...RISK_DEFAULTS, ...patch[item.symbol] });
+  base.rows.push(row('BIL', 'T-bills 1-3 month', 'bond', { ...RISK_DEFAULTS, rank: 6, score: 40, rewardScore: 73, riskScore: 4, rrQuadrant: 'cash', volYZ: 0.003, cvar95: -0.0002 }));
+  base.groupSummary[0] = { ...base.groupSummary[0], riskScore: 43.1, rewardScore: 74.6, avoidCount: 1 };
+  base.groupSummary[1] = { ...base.groupSummary[1], riskScore: 61.5, rewardScore: 22.2, avoidCount: 3 };
+  base.whatsNext.avoid = [{ symbol: 'TLT', name: 'Treasuries <b>20+</b> year', group: 'bond', riskScore: 85, rewardScore: 20, rrQuadrant: 'avoid', pctOfHigh: 0.7,
+    alpha6m: -0.12, trend: 0, reasons: base.rows.find(({ symbol }) => symbol === 'TLT').avoidReasons }];
+  return base;
+}
+
+const riskSymbols = (main) => [...main.querySelectorAll('[data-im-risk-row]')].map((node) => node.dataset.imRiskRow);
+
+test('Risk and reward tab: map, quadrant strip, avoid panel, table filters and sorting, all escaped', async (t) => {
+  const window = fixture(t);
+  const { render, TABS } = await import('../frontend/intermarket.js');
+  assert.deepEqual(TABS.slice(0, 2).map(([key]) => key), ['next', 'risk']);
+  const { env, patches } = environment(window, async () => ready(riskPayload()));
+  await render(env);
+  const { main } = env;
+  tab(window, main, 'risk');
+  assert.deepEqual(patches.at(-1), { tab: 'risk' });
+
+  // Map: four labelled quadrants, one focusable point per ranked ETF, cash drawn as the hurdle.
+  const map = main.querySelector('svg.im-rr');
+  assert.ok(map);
+  assert.match(map.getAttribute('aria-label'), /Reward score against risk score/);
+  const quadLabels = [...map.querySelectorAll('.im-rr-qlabel')].map((node) => node.textContent);
+  assert.deepEqual(quadLabels, ['Favor', 'Aggressive', 'Shelter', 'Avoid']);
+  assert.equal(map.querySelectorAll('.im-rr-mid').length, 2, 'dashed lines at 50');
+  const points = [...map.querySelectorAll('.im-rr-point')];
+  assert.deepEqual(points.map((node) => node.dataset.imRr).sort(), ['TLT', 'XLE', 'XLK', 'XLU']);
+  assert.ok(points.every((node) => node.getAttribute('tabindex') === '0' && node.getAttribute('aria-label')));
+  assert.ok(map.querySelector('.im-rr-cash[data-im-rr="BIL"]'));
+  assert.match(map.querySelector('.im-rr-cash').textContent, /Cash hurdle/);
+  assert.ok(map.querySelector('.im-rr-point.im-red[data-im-rr="TLT"]'), 'avoid points are red');
+  assert.ok(map.querySelectorAll('.im-rr-labels text').length >= 4, 'important points are labelled');
+
+  main.querySelector('[data-im-rr="TLT"]').dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
+  const card = main.querySelector('[data-im-rr-detail]').textContent;
+  assert.match(card, /TLT.*Avoid.*Reward 20.*Risk 85.*% of 52-week high.*70%.*Down-day corr.*Vol percentile.*CVaR 95%.*Max drawdown.*Martin ratio.*Below a falling 200-day average/s);
+  assert.equal(main.querySelector('[data-im-rr-detail] img'), null);
+
+  // Quadrant strip counts.
+  const strip = main.querySelector('.im-rr-strip').textContent.replace(/\s+/g, ' ');
+  assert.match(strip, /Favor 1.*Aggressive 1.*Shelter 1.*Avoid 1.*Cash 1/);
+
+  // Avoid panel has every reason as a chip, escaped.
+  const avoid = main.querySelector('.im-avoidcard');
+  assert.match(avoid.textContent, /Avoid.*TLT.*Treasuries <b>20\+<\/b> year.*Risk.*85.*Reward.*20/s);
+  assert.deepEqual([...avoid.querySelectorAll('.im-reason')].map((node) => node.textContent),
+    ['Below a falling 200-day average', '<img src=x onerror=alert(1)> 30% below its 52-week high']);
+  assert.match(avoid.textContent, /What the reasons mean/);
+  assert.equal(main.querySelector('[data-im-tab-panel] img'), null);
+  assert.equal(main.querySelector('[data-im-tab-panel] script'), null);
+  assert.match(main.querySelector('.im-favorcard').textContent, /XLK/);
+
+  // Table: riskiest first by default, banded columns.
+  const head = main.querySelector('.im-risktable thead').textContent;
+  assert.match(head, /Position.*Relative to SPY.*Correlation to SPY.*Volatility.*Tail and drawdown.*Reward\/risk.*Scores/s);
+  assert.match(head, /% of high.*Rel 3M.*Rel 6M.*Alpha 6M.*Qtr.*Semi.*Year.*Down-day.*YZ vol.*Vol pctl.*CVaR 95%.*Ulcer.*Max DD 1Y.*Martin.*Stop risk.*Risk/s);
+  assert.deepEqual(riskSymbols(main), ['TLT', 'XLE', 'XLK', 'XLU', 'BIL']);
+  assert.match(main.querySelector('[data-im-risk-row="XLE"]').textContent, /<script>alert\(1\)<\/script> Energy/);
+  assert.match(main.querySelector('[data-im-risk-row="XLU"]').textContent, /Diversifier/);
+  assert.match(main.querySelector('[data-im-risk-row="XLE"]').textContent, /High/, 'a high volatility regime is named in text');
+  assert.match(main.querySelector('[data-im-risk-row="TLT"]').textContent, /Below cash/);
+
+  click(window, main.querySelector('[data-action="im-risk-order"][data-value="safe"]'));
+  assert.deepEqual(riskSymbols(main), ['BIL', 'XLU', 'XLK', 'XLE', 'TLT']);
+  click(window, main.querySelector('[data-action="im-risk-sort"][data-value="riskScore"]'));
+  assert.deepEqual(riskSymbols(main), ['TLT', 'XLE', 'XLK', 'XLU', 'BIL'], 'header click flips the riskScore sort');
+  assert.equal(main.querySelector('[data-action="im-risk-sort"][data-value="riskScore"]').closest('th').getAttribute('aria-sort'), 'descending');
+  click(window, main.querySelector('[data-action="im-risk-sort"][data-value="cvar95"]'));
+  assert.deepEqual(riskSymbols(main).slice(0, 2), ['BIL', 'XLK'], 'CVaR sorts by its value');
+
+  // Quadrant filter narrows the table and toggles off on a second click.
+  click(window, main.querySelector('.im-rr-strip [data-action="im-rr-quad"][data-value="avoid"]'));
+  assert.deepEqual(riskSymbols(main), ['TLT']);
+  assert.equal(main.querySelector('.im-rr-strip [data-value="avoid"]').getAttribute('aria-pressed'), 'true');
+  click(window, main.querySelector('.im-rr-strip [data-action="im-rr-quad"][data-value="avoid"]'));
+  assert.equal(riskSymbols(main).length, 5);
+
+  // Search and group filters.
+  const query = main.querySelector('[data-im-input="risk-query"]');
+  query.value = 'tech';
+  query.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.deepEqual(riskSymbols(main), ['XLK']);
+  assert.equal(main.querySelector('[data-im-input="risk-query"]'), query, 'search box survives typing');
+  query.value = '';
+  query.dispatchEvent(new window.Event('input', { bubbles: true }));
+  click(window, main.querySelector('[data-action="im-rr-group"][data-value="bond"]'));
+  assert.deepEqual(riskSymbols(main).sort(), ['BIL', 'TLT']);
+  assert.deepEqual([...main.querySelectorAll('svg.im-rr .im-rr-point')].map((node) => node.dataset.imRr), ['TLT']);
+
+  // Group risk bars.
+  const groupBars = main.querySelector('.im-grouprisk').textContent;
+  assert.match(groupBars, /US sectors.*75.*43.*1 to avoid.*Bonds.*22.*62.*3 to avoid/s);
+
+  // Every new heading carries a plain-language tooltip.
+  assert.ok(main.querySelectorAll('.im-risktable thead .help-tip').length >= 18);
+});
+
+test('risk fields reach What next, Groups and Snapshot', async (t) => {
+  const window = fixture(t);
+  const { render } = await import('../frontend/intermarket.js');
+  const { env } = environment(window, async () => ready(riskPayload()));
+  await render(env);
+  const { main } = env;
+  const next = main.querySelector('[data-im-tab-panel]');
+  assert.match(next.querySelector('.im-reading').textContent, /Reward vs risk.*1 favor.*1 aggressive.*1 shelter.*1 avoid.*Avoid first: TLT/s);
+  const card = next.querySelector('.im-pickgrid .im-avoidcard');
+  assert.ok(card, 'Avoid card sits with the buy-side lists');
+  assert.equal(card.querySelectorAll('.im-reason').length, 2);
+  click(window, next.querySelector('[data-action="im-tab"][data-value="risk"]'));
+  assert.equal(env.state.tab, 'risk');
+
+  tab(window, main, 'groups');
+  assert.match(main.querySelector('.im-groupcard').textContent, /Reward score.*75.*Risk score.*43.*1 to avoid/s);
+
+  tab(window, main, 'snapshot');
+  assert.match(main.querySelector('.im-bands').textContent, /Score.*Reward and risk/s);
+  assert.match(main.querySelector('[data-im-row="TLT"]').textContent, /Avoid/);
+  click(window, main.querySelector('[data-action="im-snap-preset"][data-value="risk"]'));
+  const head = main.querySelector('.im-snapshot thead').textContent;
+  assert.match(head, /Risk.*% of high.*Rel 3M.*Rel 6M.*YZ vol.*Vol pctl.*CVaR 95%.*Ulcer.*Max DD 1Y.*Martin.*Corr 3M.*Corr 6M.*Corr 1Y.*Down-day/s);
+  assert.doesNotMatch(head, /Room back to the 52-week high/, 'old reward/risk meaning is gone');
+  assert.match(head, /Martin ratio/);
+  click(window, main.querySelector('[data-action="im-snap-expand"][data-value="TLT"]'));
+  const detail = main.querySelector('.im-detail').textContent;
+  assert.match(detail, /Reward and risk.*Avoid.*Trails T-bills.*Reward.*20.*Risk.*85.*Below a falling 200-day average/s);
+  assert.equal(main.querySelector('.im-detail img'), null);
+});
+
+test('pure helpers: risk color scale and label placement', async () => {
+  const { riskScale, riskColor, placeLabels, riskRows } = await import('../frontend/intermarket.js');
+  const scale = riskScale([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1], 1);
+  assert.equal(riskColor(null, scale), 'transparent');
+  assert.equal(riskColor(0.01, scale), riskColor(0.1, scale), 'below the low end stays neutral');
+  assert.notEqual(riskColor(0.9, scale), riskColor(0.1, scale));
+  assert.match(riskColor(1, scale), /^rgb\(148, 50, 64\)$/, 'riskiest end is red, never green');
+  const tails = riskScale([-0.01, -0.02, -0.03, -0.04, -0.05], -1);
+  assert.equal(riskColor(-0.05, tails), 'rgb(148, 50, 64)', 'more negative tail loss is riskier');
+  const placed = placeLabels([{ id: 'A', x: 100, y: 100, text: 'AAA', priority: 3 }, { id: 'B', x: 102, y: 101, text: 'BBB', priority: 2 },
+    { id: 'C', x: 300, y: 300, text: 'CCC', priority: 1 }], { max: 2, bounds: [0, 0, 400, 400] });
+  assert.deepEqual([...placed.keys()].sort(), ['A', 'B']);
+  const [a, b] = [placed.get('A'), placed.get('B')];
+  assert.ok(Math.abs(a.y - b.y) >= 10 || a.anchor !== b.anchor, 'close labels do not overlap');
+  const rows = [{ symbol: 'A', group: 'industry', rrQuadrant: 'avoid' }, { symbol: 'B', group: 'sector', rrQuadrant: 'avoid' },
+    { symbol: 'C', group: 'sector', rrQuadrant: 'favor' }, { symbol: 'D', group: 'sector', duplicateOf: 'C' }];
+  assert.deepEqual(riskRows(rows, { group: 'core' }).map(({ symbol }) => symbol), ['B', 'C']);
+  assert.deepEqual(riskRows(rows, { group: 'all', quad: 'avoid' }).map(({ symbol }) => symbol), ['A', 'B']);
 });
