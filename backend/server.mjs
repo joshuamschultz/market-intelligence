@@ -341,7 +341,7 @@ export function startServer() {
   if (researchDb !== db) researchDb.exec('PRAGMA busy_timeout=5000');
   const access = createResearchAccess({ filename: warehouse ? `${warehouse}.research-access.sqlite` : ':memory:' });
   const workspaceWriter = warehouse ? createResearchWorkspaceWriter(warehouse) : null;
-  const research = createResearchEngine(researchDb, { workspaceWriter });
+  const research = createResearchEngine(researchDb, { workspaceWriter, marketContext });
   const workspace = release ? resolve(codeRoot, '../../..') : codeRoot;
   const researchRuntime = { command: process.execPath, scriptPath: resolve(workspace, 'scripts/research-mcp.mjs'), database: warehouse };
   const server = createServer(createHandler({ service, token, host, research, access, researchRuntime, autoUpdate: db,

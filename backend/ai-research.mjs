@@ -22,6 +22,7 @@ import { researchCoverage } from './service.mjs';
 import { readPreparedSummation } from './summation.mjs';
 import { decodeStoredJson } from './storage-codec.mjs';
 import { stockColumns, stockFields } from './ai-tools.mjs';
+import { createContextResearch } from './ai-context.mjs';
 
 export const researchError = (message, status = 400) => Object.assign(new Error(message), { status });
 const currencies = new Set(['close', 'open', 'high', 'low', 'dollarVolume', 'market_cap', 'adv_20d', 'adv_5d', 'base_high_price', 'base_low_price']);
@@ -677,7 +678,8 @@ function readJournals(db, point, input, now) {
       includeRetrospective: !!input.includeRetrospective } });
 }
 
-export function createResearchEngine(db, { now = () => new Date(), workspaceWriter } = {}) {
+export function createResearchEngine(db, { now = () => new Date(), workspaceWriter, marketContext } = {}) {
+  const context = createContextResearch(marketContext);
   const engine = createEngine(db);
   const notes = createResearchNotes(db, engine);
   const book = createChartBook(db, engine, {
@@ -727,6 +729,8 @@ export function createResearchEngine(db, { now = () => new Date(), workspaceWrit
         return response(null, 'saved workspace', { state: 'created', data: { saved } });
       }
       if (name === 'describe_research') return describe(input);
+      if (name === 'macro_regime') return context.macro(input);
+      if (name === 'intermarket_analysis') return context.intermarket(input);
       const point = resolvePoint(db, engine, input.context);
       try { return await runAt(point, name, input, principal); }
       catch (error) {

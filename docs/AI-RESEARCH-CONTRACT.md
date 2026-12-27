@@ -22,6 +22,8 @@ The REST tool route and MCP server expose the same tool names. Read tools query 
 | `read_metric_constituents` | Inspect the numerator, denominator, excluded names, and source status behind a dated metric. |
 | `screen_stocks` | Run a bounded screen using the app's allowlisted fields, operators, sorting, and pagination. |
 | `industry_strength` | Compare dated industry strength or prepared current-member 4W/12W RS improvement, including sector exclusions and unknown classifications. |
+| `macro_regime` | Read the Macro Regime result: 3-6 month equity outlook, growth/inflation quadrant, recession probability and checks, business and inventory cycle, financial conditions, Growth-Trend Timing, indicator lights, yield curve and macro chart series. FRED-derived; held in memory and never stored, so the first call after a restart may wait for a refresh. `context` is null; dates are in the payload. |
+| `intermarket_analysis` | Read the Intermarket Analysis result for about 200 ETFs: ranked rows with returns, relative strength, trend, rotation, risk and flow; group roll-ups; ratios and risk appetite; regime gauges; what-next lists; base rates; correlations; and stored daily ETF bars (`etf_history`). |
 | `create_watchlist` | Create a manual watchlist from unambiguous current tickers or permanent security IDs. Requires `research:workspace:create`. |
 | `create_screen` | Create a latest-session saved screen using allowlisted prepared fields and typed filters. Requires `research:workspace:create`. |
 | `benchmark_event_study` | Find historical dates meeting a defined condition and summarize subsequent benchmark outcomes, with overlap and censoring disclosed. |

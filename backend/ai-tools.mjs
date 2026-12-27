@@ -2,6 +2,7 @@ import * as z from 'zod/v4';
 import { BREADTH_METRICS } from './breadth.mjs';
 import { researchEndpoints, workspaceCreateScope } from './ai-access.mjs';
 import { PREPARED_QUERY_FIELDS } from './prepared-query-screen.mjs';
+import { ETF_SORT_FIELDS, INTERMARKET_SECTIONS, LIGHT_GROUPS, MACRO_CHARTS, MACRO_SECTIONS } from './ai-context.mjs';
 
 const date = z.iso.date().refine((value) => value >= '1900-01-01', 'Dates start in 1900');
 const label = z.string().min(1).max(180);
@@ -124,6 +125,19 @@ export const researchTools = [
   entry('read_journals', 'Read previously generated private market journals. Explicit as-of and end dates enforce historical New York calendar-day availability. Provider settings, prompts and keys are excluded.', {
     context, from: date.optional(), to: date.optional(), includeRetrospective: z.boolean().optional(), ...page,
   }, 'research:journals'),
+  entry('macro_regime', 'Read the US macro regime from FRED and Federal Reserve Board data: 3-6 month equity outlook score and posture, growth/inflation quadrant, recession probability and recession-now checks, business and inventory cycle, financial conditions, Growth-Trend Timing, 27 indicator lights, yield curve and macro chart series. Sections: summary (default verdict), recession, quadrant, cycle, conditions, outlook, lights, chart, sources. History sections return dated rows.', {
+    section: z.enum(MACRO_SECTIONS).optional(), chart: z.enum(MACRO_CHARTS).optional(), group: z.enum(LIGHT_GROUPS).optional(),
+    status: z.enum(['green', 'amber', 'red']).optional(), includeHistory: z.boolean().optional().describe('Include light strips and sparklines.'),
+    from: date.optional(), to: date.optional(), ...page,
+  }),
+  entry('intermarket_analysis', 'Read the intermarket analysis of about 200 ETFs across indexes, sectors, industries, styles, countries, bonds, commodities, currencies, real estate and themes: composite score and rank, returns, excess returns vs SPY, trend, relative rotation (RRG), risk, flow, group roll-ups, 25 intermarket ratios and risk appetite, regime gauges (canary, dual momentum, stock-bond correlation, market-implied cycle phase, Pring stage, defensive warning, macro confirmation), what-next lists, base rates, correlations and daily ETF price history. Risk lens: percent of 52-week high, log relative return vs SPY (3/6 months), beta-adjusted alpha, correlation to SPY (63/126/252 days and down days), Yang-Zhang and EWMA volatility with its own-history percentile, 95% CVaR, Ulcer index, drawdowns, Martin reward/risk, 0-100 momentum, strength, reward and risk scores, favor/aggressive/shelter/avoid quadrant and avoid reasons. Sections: summary (default), etfs, risk, groups, ratios, regime, whats_next, correlation, etf_history.', {
+    section: z.enum(INTERMARKET_SECTIONS).optional(), group: label.optional(), symbols: z.array(symbol).min(1).max(50).optional(), q: label.optional(),
+    sort: z.enum(ETF_SORT_FIELDS).optional(), direction: z.enum(['asc', 'desc']).optional(),
+    fields: z.array(z.string().regex(/^[A-Za-z0-9_]{1,40}$/)).min(1).max(40).optional(),
+    detail: z.enum(['compact', 'full']).optional(), includeHistory: z.boolean().optional().describe('Include weekly sparklines, score history and RRG tails.'),
+    includeDuplicates: z.boolean().optional(), window: z.union([z.literal(63), z.literal(252)]).optional(),
+    from: date.optional(), to: date.optional(), ...page,
+  }),
   writeEntry('create_watchlist', 'Create a manual workspace watchlist from current unambiguous tickers or permanent security IDs. Every supplied member must resolve.', {
     members: z.array(z.string().trim().min(1).max(180).regex(printable)).max(200),
   }),
