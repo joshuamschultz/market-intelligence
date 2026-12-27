@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -55,16 +55,45 @@ async function readBody(request, maxBytes = 30 * 1024 * 1024) {
   catch { throw Object.assign(new Error('Request body must be JSON'), { status: 400 }); }
 }
 
+const sessionCookieName = 'mi_session';
+const sessionMaxAgeSeconds = 400 * 24 * 60 * 60;
+
+function sessionValue(token) {
+  return createHmac('sha256', token).update('market-intelligence-session-v1').digest('hex');
+}
+
+function sameSecret(provided, expected) {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function sessionCookie(request) {
+  for (const part of (request.headers.cookie || '').split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === sessionCookieName) return rest.join('=');
+  }
+  return '';
+}
+
+function hasValidSession(request, token) {
+  const provided = sessionCookie(request);
+  return Boolean(token && provided) && sameSecret(provided, sessionValue(token));
+}
+
+function sessionSetCookie(token) {
+  return `${sessionCookieName}=${sessionValue(token)}; Path=/; Max-Age=${sessionMaxAgeSeconds}; HttpOnly; Secure; SameSite=Strict`;
+}
+
 function authorized(request, token) {
   if (!token) return true;
+  if (hasValidSession(request, token)) return true;
   const header = request.headers.authorization || '';
   let provided;
   if (header.startsWith('Bearer ')) provided = header.slice(7);
   else if (header.startsWith('Basic ')) provided = Buffer.from(header.slice(6), 'base64').toString('utf8').split(':').slice(1).join(':');
   if (!provided) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return sameSecret(provided, token);
 }
 
 let workspaceBuild;
@@ -96,8 +125,10 @@ export function createHandler({ service, token = '', host = '127.0.0.1', researc
   const isLocal = loopbackNames.has(host);
   const researchHttp = research && access ? createResearchHttp({ research, access }) : null;
   return async (req, res) => {
+    let renewSession = false;
     const send = (status, headers, body) => {
-      res.writeHead(status, { ...commonHeaders, ...headers });
+      const session = renewSession ? { 'Set-Cookie': sessionSetCookie(token) } : {};
+      res.writeHead(status, { ...commonHeaders, ...session, ...headers });
       res.end(req.method === 'HEAD' ? null : body);
     };
     const json = (status, body, headers = {}) => send(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers }, JSON.stringify(body));
@@ -112,6 +143,7 @@ export function createHandler({ service, token = '', host = '127.0.0.1', researc
       if (isResearchAuthorization(req.headers.authorization) || !authorized(req, token)) {
         return json(401, { error: 'Workspace authentication required' }, { 'WWW-Authenticate': 'Basic realm="Market Intelligence", charset="UTF-8"' });
       }
+      renewSession = Boolean(token) && !hasValidSession(req, token);
       if (pathname.startsWith('/api/v1/')) {
         if (!['GET', 'HEAD'].includes(req.method) && req.headers.origin) {
           const remote = new URL(req.headers.origin).host;
