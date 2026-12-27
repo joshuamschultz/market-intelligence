@@ -86,3 +86,19 @@ test('older watchlist revisions recover uninterrupted entry dates and only then-
   assert.equal(later.addedPrice, null);
   assert.equal(later.return_since_added, null);
 });
+
+test('a quarantined price withholds change and a new entry falls back to the last usable quote', async (t) => {
+  const { db, request, advance } = fixture(t);
+  const saved = await request('POST', 'watchlists', { name: 'Quality test', definition: { members: [id] } }, 201);
+  importDataset(db, { provider: 'fixture', prices: [bar(monday, 1_500), bar(tuesday, 110)] });
+  const created = await request('POST', 'data/quality/overrides', { overrides: [{ id: 'watchlist-price-review',
+    securityId: id, kind: 'price', from: monday, knownAt: tuesday, reason: 'Unverified fixture closing price',
+    evidenceUrl: 'https://example.com/test-evidence' }] }, 201);
+  const rows = (await request('GET', 'watchlists/' + saved.id + '/members?date=' + tuesday)).rows;
+  assert.equal(rows[0].return_since_added, null);
+  assert.ok(created);
+  advance('2025-01-06T22:00:00Z');
+  const newList = await request('POST', 'watchlists', { name: 'Fallback test', definition: { members: [id] } }, 201);
+  assert.equal(newList.definition.memberEntries[0].addedPrice, 100);
+  assert.equal(newList.definition.memberEntries[0].addedPriceDate, friday);
+});

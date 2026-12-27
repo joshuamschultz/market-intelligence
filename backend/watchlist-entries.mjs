@@ -1,8 +1,8 @@
-import { shiftDate, latestFinalizableSession } from './calendar.mjs';
+import { shiftDate } from './calendar.mjs';
 import { marketDay } from './database.mjs';
 import { change, finite } from './metrics.mjs';
 
-const usableClose = (bar) => bar?.traded && !bar.volumeQuarantined && !bar.unverifiedSplit && finite(bar.rawClose) && bar.rawClose > 0;
+const usableClose = (bar) => bar?.traded && !bar.unverifiedSplit && finite(bar.rawClose) && bar.rawClose > 0;
 
 function studyContext(config) {
   // Empty indices retain the reference catalog without prompting the engine
@@ -17,8 +17,7 @@ function study(engine, config, id, from, to) {
 
 function entryReader(db, engine, timestamp, dataVersion = undefined) {
   const addedDate = marketDay(timestamp);
-  const date = latestFinalizableSession(timestamp, '16:00');
-  const config = dataVersion === null ? null : studyContext(engine.context({ date, dataVersion }));
+  const config = dataVersion === null ? null : studyContext(engine.context({ date: addedDate, dataVersion }));
   const latestBar = db.prepare(`SELECT date FROM price_revisions
     WHERE security_id=? AND version<=? AND date<=? AND volume>0 ORDER BY date DESC LIMIT 1`);
   return (securityId) => {
@@ -31,19 +30,19 @@ function entryReader(db, engine, timestamp, dataVersion = undefined) {
       last = mark ? null : latestBar.get(securityId, config.dataVersion, from)?.date;
     }
     return { securityId, addedDate, addedPrice: mark?.rawClose ?? null, addedPriceDate: mark?.date ?? null,
-      addedDataVersion: mark ? config.dataVersion : null };
+      addedDataVersion: mark?.version ?? null };
   };
 }
 
-export function readWatchlistEntries(db, engine, saved) {
-  const members = new Set(saved.definition.members ?? []);
+function readWatchlistEntries(db, engine, saved, selected = saved.definition.members) {
+  const members = new Set(selected);
   const entries = new Map((saved.definition.memberEntries ?? []).filter(({ securityId }) => members.has(securityId))
     .map((entry) => [entry.securityId, entry]));
   if (entries.size === members.size) return entries;
 
   // Reconstruct uninterrupted membership from ordinary saved versions. A quote
   // is eligible only if a committed ingestion containing it preceded the add.
-  const unresolved = [...members].filter((id) => !entries.has(id));
+  const unresolved = new Set([...members].filter((id) => !entries.has(id)));
   const addedAt = new Map();
   const revisions = db.prepare(`SELECT definition, updated_at AS updatedAt, deleted FROM workspace
     WHERE kind='watchlist' AND id=? AND version<=? ORDER BY version DESC`).iterate(saved.id, saved.version);
@@ -51,23 +50,15 @@ export function readWatchlistEntries(db, engine, saved) {
     const stored = JSON.parse(definition);
     const present = new Set(deleted || stored.screenId ? [] : stored.members);
     for (const id of unresolved) {
-      if (addedAt.get(id) === null) continue;
       if (present.has(id)) addedAt.set(id, updatedAt);
-      else {
-        if (addedAt.has(id)) {
-          entries.set(id, { timestamp: addedAt.get(id) });
-        }
-        addedAt.set(id, null);
-      }
+      else unresolved.delete(id);
     }
-    if (unresolved.every((id) => addedAt.get(id) === null)) break;
+    if (!unresolved.size) break;
   }
   const availableVersion = db.prepare(`SELECT max(version) AS version FROM ingestion_runs
     WHERE status='complete' AND finished_at<=?`);
   const readers = new Map();
-  for (const id of unresolved) {
-    const timestamp = entries.get(id)?.timestamp || addedAt.get(id);
-    if (!timestamp) continue;
+  for (const [id, timestamp] of addedAt) {
     if (!readers.has(timestamp)) {
       readers.set(timestamp, entryReader(db, engine, new Date(timestamp), availableVersion.get(timestamp).version));
     }
@@ -103,7 +94,7 @@ function watchlistPerformance(engine, config, entry) {
 
 export function watchlistRows(db, engine, config, saved, rows) {
   if (!rows.length) return rows;
-  const entries = readWatchlistEntries(db, engine, saved);
+  const entries = readWatchlistEntries(db, engine, saved, rows.map(({ securityId }) => securityId));
   const point = studyContext(config);
   return rows.map((row) => ({ ...row, ...watchlistPerformance(engine, point, entries.get(row.securityId)) }));
 }
