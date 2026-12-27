@@ -77,14 +77,6 @@ function routeFromUrl(hash = location.hash) {
   const state = Object.fromEntries(new URLSearchParams(query));
   return { page, state };
 }
-function redirectLegacyGrowthLink() {
-  const [target, query] = location.hash.slice(1).split('?');
-  if (target !== 'growth') return;
-  const params = new URLSearchParams(query);
-  params.delete('view');
-  params.delete('offset');
-  history.replaceState(history.state, '', `#screens${params.size ? `?${params}` : ''}`);
-}
 
 // A new tab opens the latest session even from a saved link; reloading the same tab keeps the date it showed.
 const tabOpenKey = 'market-intelligence.tab-open';
@@ -103,7 +95,6 @@ function openNewTabAtLatest() {
   history.replaceState(history.state, '', `#${target}${params.size ? `?${params}` : ''}`);
 }
 openNewTabAtLatest();
-redirectLegacyGrowthLink();
 let route = routeFromUrl();
 
 function observeBuild(latest) {
@@ -1142,7 +1133,6 @@ document.addEventListener('click', (event) => {
 
 window.addEventListener('hashchange', () => {
   closeDialogs();
-  redirectLegacyGrowthLink();
   route = routeFromUrl();
   render();
 });

@@ -43,6 +43,7 @@ import { analyzeCohort, calculateMarketHealth, DEFAULT_HEALTH_MODEL, findHistori
 import { createRiskHistoryWriter, normalizeRiskBenchmarks, normalizeRiskWindows, prepareRiskHistoryBatch, prepareRiskHistoryBenchmarks } from './risk-history.mjs';
 import { csvRows, screenStocks, validateFilter, validateScreen } from './screener.mjs';
 import { prepareSummation, readPreparedSummation } from './summation.mjs';
+import { watchlistRows, withWatchlistEntries } from './watchlist-entries.mjs';
 import { decodeStoredJson, encodeStoredJson } from './storage-codec.mjs';
 
 const collections = {
@@ -2247,7 +2248,7 @@ export async function runQueuedJob(db, job, { provider, journalClient } = {}) {
   }
 }
 
-export function createService({ db, provider, journalClient, workers = true, preparedOnly = process.env.MARKET_PRECOMPUTE === '1', marketContext = null } = {}) {
+export function createService({ db, provider, journalClient, now = () => new Date(), workers = true, preparedOnly = process.env.MARKET_PRECOMPUTE === '1', marketContext = null } = {}) {
   const engine = createServiceEngine(db);
   const workerPath = new URL('./job-worker.mjs', import.meta.url);
   let pumpScheduled = false;
@@ -2550,6 +2551,20 @@ export function createService({ db, provider, journalClient, workers = true, pre
         range ? applyPreparedRangeMetrics(snapshot, range) : snapshot, read);
     },
   });
+
+  function updateWatchlist(id, inputs) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const previous = exists(getWorkspace(db, 'watchlist', id), 'Saved item');
+      const input = inputs(previous);
+      const updated = input ? storeWorkspace(db, 'watchlist', { name: input.name,
+        definition: withWatchlistEntries(db, engine, input.definition, { previous, now: now() }) }, id) : previous;
+      db.exec('COMMIT');
+      return updated;
+    } finally {
+      if (db.isTransaction) db.exec('ROLLBACK');
+    }
+  }
 
   async function dispatch({ method = 'GET', url = '/', body = {} } = {}) {
     try {
@@ -3098,7 +3113,9 @@ export function createService({ db, provider, journalClient, workers = true, pre
         const defaults = kind === 'ranking-model' ? BUILTIN_MODELS : kind === 'universe' ? UNIVERSES : [];
         if (!item && method === 'GET') return response([...defaults, ...listWorkspace(db, kind)]);
         if (!item && method === 'POST') {
-          const saved = storeWorkspace(db, kind, { name: body.name, definition: workspaceDefinition(kind, body) });
+          const definition = workspaceDefinition(kind, body);
+          const saved = storeWorkspace(db, kind, { name: body.name, definition: kind === 'watchlist'
+            ? withWatchlistEntries(db, engine, definition, { now: now() }) : definition });
           if (preparedOnly && ['screen', 'universe', 'ranking-model', 'theme', 'alert-rule', 'health-model'].includes(kind)
               && (kind !== 'screen' || !isPreparedQueryScreen(saved.definition))) {
             scheduledPreparation = null;
@@ -3111,7 +3128,8 @@ export function createService({ db, provider, journalClient, workers = true, pre
           const saved = exists(builtin || getWorkspace(db, kind, item, query.version ? Number(query.version) : null), 'Saved item');
           if (method === 'GET' && !action) return response(saved);
           if (method === 'POST' && action === 'duplicate') {
-            return response(storeWorkspace(db, kind, { name: body.name || `${saved.name} copy`, definition: saved.definition }), 201);
+            const definition = kind === 'watchlist' ? withWatchlistEntries(db, engine, saved.definition, { now: now() }) : saved.definition;
+            return response(storeWorkspace(db, kind, { name: body.name || `${saved.name} copy`, definition }), 201);
           }
           if (method === 'POST' && action === 'execute' && kind === 'screen') {
             const config = listContext({ ...savedScreenContext(saved.definition), ...body.context, ...screenDataNeeds({ ...saved.definition, ...body }) });
@@ -3153,18 +3171,26 @@ export function createService({ db, provider, journalClient, workers = true, pre
             const wanted = new Set(saved.definition.members);
             const list = snapshot.stocks.filter((stock) => wanted.has(stock.securityId));
             const included = new Set(list.map((stock) => stock.securityId));
-            return response({ ...screenStocks({ ...snapshot, stocks: list }, { ...query, includeUntraded: true }),
-              unavailable: [...wanted].filter((id) => !included.has(id)), ...options });
+            const result = screenStocks({ ...snapshot, stocks: list }, { ...query, includeUntraded: true });
+            if (!saved.definition.screenId) {
+              result.rows = watchlistRows(db, engine, config, saved, result.rows);
+            }
+            return response({ ...result, unavailable: [...wanted].filter((id) => !included.has(id)), ...options });
           }
           if (kind === 'watchlist' && action === 'members' && method === 'POST') {
-            if (saved.definition.screenId) throw asError('Edit the dynamic watchlist’s source screen');
-            const removed = new Set(validMembers(body.remove));
-            const previous = saved.definition.members || [];
-            const members = validMembers([...previous, ...validMembers(body.add)]).filter((id) => !removed.has(id));
-            if (members.length === previous.length && members.every((id, index) => id === previous[index])) return response(saved);
-            return response(storeWorkspace(db, kind, { name: saved.name, definition: { members, mode: 'manual', screenId: null } }, saved.id));
+            return response(updateWatchlist(saved.id, (previous) => {
+              if (previous.definition.screenId) throw asError('Edit the dynamic watchlist’s source screen');
+              const removed = new Set(validMembers(body.remove));
+              const old = previous.definition.members;
+              const members = validMembers([...old, ...validMembers(body.add)]).filter((id) => !removed.has(id));
+              if (members.length === old.length && members.every((id, index) => id === old[index])) return null;
+              return { name: previous.name, definition: { members, mode: 'manual', screenId: null } };
+            }));
           }
           if (!builtin && method === 'PUT' && !action) {
+            if (kind === 'watchlist') return response(updateWatchlist(item, () => ({
+              name: body.name, definition: workspaceDefinition(kind, body),
+            })));
             const updated = storeWorkspace(db, kind, { name: body.name, definition: workspaceDefinition(kind, body) }, item);
             if (preparedOnly && ['screen', 'universe', 'ranking-model', 'theme', 'alert-rule', 'health-model'].includes(kind)) {
               scheduledPreparation = null;

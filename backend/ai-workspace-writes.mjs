@@ -3,6 +3,8 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { workspaceCreateScope } from './ai-access.mjs';
 import { stockColumns } from './ai-tools.mjs';
+import { createEngine } from './engine.mjs';
+import { withWatchlistEntries } from './watchlist-entries.mjs';
 import { getWorkspace, marketDay, normalizeSymbol, storeWorkspace } from './database.mjs';
 import { isPreparedQueryScreen, PREPARED_QUERY_MODE } from './prepared-query-screen.mjs';
 import { workspaceDefinition } from './service.mjs';
@@ -82,9 +84,13 @@ export function createResearchWorkspaceWriter(filename, { now = () => new Date()
 
   return {
     createWatchlist(input, principal) {
-      return create('watchlist', input, principal, { members: input.members }, (db) => workspaceDefinition('watchlist', {
-        definition: { members: resolveMembers(db, input.members, marketDay(now())) },
-      }));
+      return create('watchlist', input, principal, { members: input.members }, (db) => {
+        const timestamp = now();
+        const definition = workspaceDefinition('watchlist', {
+          definition: { members: resolveMembers(db, input.members, marketDay(timestamp)) },
+        });
+        return withWatchlistEntries(db, createEngine(db), definition, { now: timestamp });
+      });
     },
     createScreen(input, principal) {
       const definition = screenDefinition(input);

@@ -103,7 +103,15 @@ test('REST workspace writes require explicit permission and atomically bind scop
   const watchlist = created.data.saved;
   assert.deepEqual(created, repeated);
   assert.equal(created.context, null, 'workspace creation is independent of a prepared pin');
-  assert.deepEqual(watchlist.definition, { mode: 'manual', screenId: null, members: ['fixture:ALFA', 'fixture:BETA', 'fixture:OLD'] });
+  assert.equal(watchlist.definition.mode, 'manual');
+  assert.equal(watchlist.definition.screenId, null);
+  assert.deepEqual(watchlist.definition.members, ['fixture:ALFA', 'fixture:BETA', 'fixture:OLD']);
+  assert.deepEqual(watchlist.definition.memberEntries.map(({ securityId, addedDate, addedPrice, addedPriceDate }) =>
+    [securityId, addedDate, addedPrice, addedPriceDate]), [
+    ['fixture:ALFA', currentDate, 10, currentDate],
+    ['fixture:BETA', currentDate, null, null],
+    ['fixture:OLD', currentDate, null, null],
+  ]);
   assert.deepEqual(getWorkspace(db, 'watchlist', watchlist.id), watchlist);
   assert.equal((await post(token, 'create_watchlist', { ...watch, members: ['ALFA'] })).status, 409);
   assert.equal((await post(token, 'create_screen', { ...pendingScreen, idempotencyKey: watch.idempotencyKey })).status, 409);

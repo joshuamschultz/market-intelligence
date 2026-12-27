@@ -507,6 +507,9 @@ test('research workspace workflows use the published API and a copy of the local
   choice.click();
   await wait(() => $('#members tbody .stock-link') && $('.library-option[aria-pressed="true"]').textContent.trim() === savedList, 'watchlist members');
   assert.equal($$('#members tbody .stock-link').length, 1);
+  const watchlistHeadings = $$('#members th').map((node) => node.textContent);
+  assert.deepEqual(watchlistHeadings.slice(2, 5), ['Date added', 'Price when added', 'Change since added']);
+  assert.match($$('#members tbody td')[2].textContent, /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
 
   if (!sourcePath) {
     const list = (await request('/api/v1/watchlists').then((response) => response.json())).find(({ name }) => name === savedList);

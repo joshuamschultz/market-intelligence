@@ -461,6 +461,7 @@
           "heading": "Manual and dynamic lists",
           "paragraphs": [
             "A manual watchlist stores securities you explicitly add. You can add a ticker from search, a screener result, a rankings list, or a contributor drawer, then remove names without changing the source screen. A dynamic watchlist is linked to a saved screen and evaluates that screen's membership rather than maintaining an independent manual member set.",
+            "Manual lists show the date you added each security and the latest available end-of-day close at that time, which can come from a prior session. Change since added compares split-adjusted closes through the displayed session and excludes dividends. A dash marks unavailable information.",
             "Dynamic membership can change as the latest completed EOD context changes. If the source screen is pinned to a historical date or data revision, the watchlist is a replay of that pinned definition. The page labels live versus pinned behavior when the context is available."
           ]
         },

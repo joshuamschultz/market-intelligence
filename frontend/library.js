@@ -12,6 +12,12 @@ import { setTickerPreviewContext } from './ticker-preview.js';
 
 const rateKeys = ['close', 'return_1d', 'return_21d', 'rsRank', 'rsPercentile', 'velocity4w', 'udv_50d'];
 const listColumns = ['symbol', 'name', ...rateKeys];
+const watchlistEntryFields = [
+  { field: 'addedDate', label: 'Date added', format: 'date' },
+  { field: 'addedPrice', label: 'Price when added', format: 'money' },
+  { field: 'return_since_added', label: 'Change since added', format: 'rate' },
+];
+const manualWatchlistColumns = ['symbol', 'name', ...watchlistEntryFields.map(({ field }) => field), ...rateKeys];
 const jobTitles = {
   'provider-import': 'Import prices', 'provider-probe': 'Check provider access', 'event-study': 'Breadth event study',
   'provider-bootstrap': 'Load market history', 'provider-reference': 'Refresh current reference data', 'rank-materialize': 'Archive stock rankings', 'workspace-precompute': 'Precompute workspace history',
@@ -231,12 +237,16 @@ async function renderWatchlists(env) {
       setTickerPreviewContext(target, { ...env.snapshotContext, ...sourceContext,
         date: result.date || fixed || env.snapshotContext.date,
         dataVersion: result.dataVersion ?? sourceContext.dataVersion ?? env.snapshotContext.dataVersion });
+      const columns = !dynamic ? manualWatchlistColumns
+        : result.period ? ['symbol', 'name', 'periodRank', 'periodPercentile', 'periodReturn', ...rateKeys] : listColumns;
       target.innerHTML = (result.unavailable?.length ? notice('Some members are unavailable', `${count(result.unavailable.length)} saved securities fall outside the selected universe or session.`) : '') +
         (result.date ? `<p class="muted">Session ${safe(dateLabel(result.date))}${result.period ? ` · ${count(result.period.comparable)} period-comparable stocks` : ''}</p>` : '') +
-        table(result.rows, result.period ? ['symbol','name','periodRank','periodPercentile','periodReturn',...rateKeys] : listColumns,
-          {emptyText:'No tracked securities in this context.',
-            rowAction: dynamic ? tradingViewLink : (row) => `<div class="actions">${tradingViewLink(row)}
-              ${iconButton('Remove from watchlist','remove-member','trash',row.securityId)}</div>`}) + pagination(result,'members-page');
+        table(result.rows, columns, {
+          emptyText: 'No tracked securities in this context.',
+          computed: dynamic ? [] : watchlistEntryFields,
+          rowAction: dynamic ? tradingViewLink : (row) => `<div class="actions">${tradingViewLink(row)}
+            ${iconButton('Remove from watchlist', 'remove-member', 'trash', row.securityId)}</div>`,
+        }) + pagination(result, 'members-page');
     } catch(error) { if (target.isConnected && error.name!=='AbortError') target.innerHTML=notice('Members unavailable',error.message,'',true); }
   }
   env.setActions({
