@@ -16,6 +16,8 @@ const viewModules = {
   industries: () => import('./research.js'),
   history: () => import('./research.js'),
   journal: () => import('./journal.js'),
+  macro: () => import('./macro.js'),
+  intermarket: () => import('./intermarket.js'),
   screens: () => import('./library.js'),
   watchlists: () => import('./library.js'),
   stock: () => import('./ticker.js'),
@@ -48,7 +50,7 @@ const batchRefreshMs = 30 * 60 * 1000;
 const startupRetryDelays = [400, 1200];
 const refreshableViews = new Set(['overview', 'monitor']);
 const listViews = new Set(['rankings', 'screener', 'stocklists', 'watchlists']);
-const compactContextViews = new Set(['chartbook', 'screens', 'watchlists', 'settings', 'journal', 'alerts']);
+const compactContextViews = new Set(['chartbook', 'screens', 'watchlists', 'settings', 'journal', 'alerts', 'macro', 'intermarket']);
 for (const type of ['pointerdown', 'keydown', 'input', 'scroll']) {
   document.addEventListener(type, () => { lastInteraction = Date.now(); }, { capture: true, passive: true });
 }

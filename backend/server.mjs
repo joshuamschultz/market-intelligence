@@ -16,6 +16,8 @@ import { createResearchAccess, isResearchAuthorization } from './ai-access.mjs';
 import { createResearchHttp, researchRequestBytes } from './ai-mcp.mjs';
 import { createResearchEngine } from './ai-research.mjs';
 import { createResearchWorkspaceWriter } from './ai-workspace-writes.mjs';
+import { createMarketContext } from './market-context.mjs';
+import { EodhdProvider } from './provider.mjs';
 
 const publicDir = fileURLToPath(new URL('../frontend/', import.meta.url));
 const backendDir = fileURLToPath(new URL('./', import.meta.url));
@@ -331,8 +333,10 @@ export function startServer() {
   if (!loopbackNames.has(host) && token.length < 20) throw new Error('Set a workspace access token of at least 20 characters before using a non-loopback address');
   const db = openDatabase();
   db.prepare("UPDATE jobs SET status='failed', error='Workspace stopped before job completion' WHERE status='running'").run();
-  const service = createService({ db });
   const warehouse = db.location();
+  const marketContext = createMarketContext({ filename: warehouse ? `${warehouse}.context.sqlite` : ':memory:',
+    provider: process.env.EODHD_API_KEY ? EodhdProvider() : null });
+  const service = createService({ db, marketContext });
   const researchDb = warehouse ? new DatabaseSync(warehouse, { readOnly: true }) : db;
   if (researchDb !== db) researchDb.exec('PRAGMA busy_timeout=5000');
   const access = createResearchAccess({ filename: warehouse ? `${warehouse}.research-access.sqlite` : ':memory:' });
@@ -343,8 +347,13 @@ export function startServer() {
   const server = createServer(createHandler({ service, token, host, research, access, researchRuntime, autoUpdate: db,
     updateRunner: createUpdateRunner({ run: (print) => runWorkspace(['update', '--wait-analysis'], { workspace, print }) }) }));
   const timer = schedule(service, db, Boolean(process.env.EODHD_API_KEY));
+  const contextTimer = setInterval(() => { try { marketContext.tick(); } catch (error) { console.error('Market context refresh failed:', error.message); } }, 60_000);
+  contextTimer.unref();
+  setTimeout(() => marketContext.tick(), 5_000).unref();
   server.on('close', () => {
     clearInterval(timer);
+    clearInterval(contextTimer);
+    marketContext.close();
     if (researchDb !== db) researchDb.close();
     access.close();
     db.close();

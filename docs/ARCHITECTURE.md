@@ -41,6 +41,15 @@ Determinism: the walk starts at the first bar on or after a grid weekday. The gr
 
 The NYSE summation is a ratio-adjusted observed common-stock breadth proxy. It requires at least 20 traded issues and 80% comparable coverage; a missing/invalid session resets its 80-session warmup and 10/20-session averages. It is not the published all-issues NYSI: source symbol probes returned 404, and the UI labels the series as a proxy. Observed health can describe available coverage, while strict health applies its explicit coverage gate and withholds scores below that threshold. Nasdaq classification is a current reference; SEC/SIC as-of data supplies the available historical industry context.
 
+## Macro Regime and Intermarket Analysis
+
+These two pages sit outside the verified price warehouse and its preparation pipeline. `backend/market-context.mjs` fetches inputs, computes each page once, and serves the stored result from `GET /api/v1/macro` and `GET /api/v1/intermarket`; `POST .../refresh` starts a background refresh. The server calls `tick()` every minute: macro refreshes at 07:30 and 18:15 Eastern and intermarket at 18:00 Eastern, plus once after startup.
+
+- **Macro** (`backend/macro.mjs`): about 55 FRED series plus the Federal Reserve Board excess bond premium file. FRED's terms forbid storing or caching its content, so macro inputs and results are held in process memory only and refetched after a restart. `backend/fred.mjs` uses the public CSV download, or the FRED API when `FRED_API_KEY` is set, with an HTTP/1.1 fallback for Node builds whose HTTP/2 negotiation the FRED CDN resets. Outputs: recession probability (NY Fed probit averaged with the EBP model), recession-now checks, growth/inflation quadrant with hysteresis, business and inventory cycle, financial conditions, Growth-Trend Timing, a -100..+100 equity outlook with base rates, and 27 indicator lights with ten-year strips.
+- **Intermarket** (`backend/intermarket.mjs`, `backend/etf-history.mjs`): about 200 ETFs across indexes, sectors, industries, styles, countries, bonds, commodities, currencies, real estate and themes. EODHD daily bars with dividend-adjusted closes are stored in `<MARKET_DB>.context.sqlite` (`backend/market-context-store.mjs`), separate from the warehouse and its backups. After the first full load each refresh fetches a two-week overlap and refetches a fund's full history when a distribution changes its adjustment factor. Outputs: per-ETF returns, trend, relative strength, weekly RRG, risk, flow and a 0-100 composite; group roll-ups; 25 intermarket ratios; canary, dual momentum, Pring stage, market-implied cycle phase, defensive-leadership warning, macro confirmation; "what's next" lists; pooled base rates; and a correlation matrix.
+
+Weights and thresholds come from the cited research or are reasoned defaults; none are fitted or backtested. Histories use revised data.
+
 ## Data flow
 
 1. EODHD provider adapter fetches EOD prices, bulk market history, corporate actions, security catalogs, delisted records, and supported reference data. The current account returns 403 for fundamentals and ticker-renames endpoints.

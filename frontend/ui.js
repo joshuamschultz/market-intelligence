@@ -37,11 +37,13 @@ const glyphs = {
   layers: '<path d="m12 4 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>',
   expand: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
   chart: '<path d="M4 4v16h16M7 15l4-5 4 3 5-6"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3z"/>',
+  rotate: '<path d="M20 12a8 8 0 0 1-13.7 5.6M4 12a8 8 0 0 1 13.7-5.6"/><path d="M18 3v4h-4M6 21v-4h4"/>',
 };
 
 export const names = {
   overview: 'Market Overview', monitor: 'Market Monitor', screener: 'Stock Screener', rankings: 'RS Rankings', stocklists: 'Stock Lists', industries: 'Industries',
-  history: 'Historical Explorer', journal: 'Market Journal', chartbook: 'ChartBook', screens: 'Saved Screens', watchlists: 'Watchlists', alerts: 'Alerts', settings: 'Settings & Data',
+  history: 'Historical Explorer', journal: 'Market Journal', macro: 'Macro Regime', intermarket: 'Intermarket Analysis', chartbook: 'ChartBook', screens: 'Saved Screens', watchlists: 'Watchlists', alerts: 'Alerts', settings: 'Settings & Data',
   stock: 'Ticker',
 };
 const escaped = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };

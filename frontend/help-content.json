@@ -232,6 +232,179 @@
       "related": ["settings", "coverage", "history", "glossary"]
     },
     {
+      "id": "macro",
+      "title": "Macro Regime",
+      "summary": "Read the economy's growth and inflation regime, recession odds, financial conditions and a 3-6 month stock outlook from public Federal Reserve data.",
+      "sections": [
+        {
+          "heading": "Where the data comes from",
+          "paragraphs": [
+            "Macro Regime reads about 55 public series from FRED (Federal Reserve Bank of St. Louis) and the excess bond premium file from the Federal Reserve Board. It refreshes at 7:30 and 18:15 Eastern, shortly after the server starts, and when you select Refresh. FRED's terms forbid storing its data, so the series and the computed page stay in server memory only; a restart fetches them again. Set FRED_API_KEY in .env to use the documented FRED API; without a key the public CSV download is used.",
+            "ISM purchasing-manager data is not available for automated use. The page uses the Philadelphia, New York and Dallas Federal Reserve manufacturing surveys as a regional substitute and never labels it ISM. Each series shows its last date; monthly data usually lags two to six weeks."
+          ]
+        },
+        {
+          "heading": "How to read it",
+          "steps": [
+            "Start with the verdict: the 3-6 month posture, the growth/inflation regime, recession odds and the light count.",
+            "Check whether the regime is stable. The quadrant label changes only after a clear move past the dead band or two months in a row, and the page says when the latest month leans elsewhere.",
+            "Use the lights to see which areas are weakening. The ten-year strip shows how often each signal has been red before, so a single red light is judged against its own history.",
+            "Treat the outlook score and base rates as context. They describe what has tended to follow, not a forecast."
+          ]
+        },
+        {
+          "heading": "Definitions",
+          "definitions": [
+            {
+              "term": "Growth/inflation quadrant",
+              "text": "Growth impulse averages the three-month change in the year-over-year growth of industrial production, payrolls, real income ex transfers and real business sales, plus the change in the three-month average of the Chicago Fed index and regional surveys, each scaled by its ten-year standard deviation and capped at ±3. Inflation impulse does the same for CPI, core CPI, core PCE and producer prices. Goldilocks = growth up, inflation down; Overheat = both up; Stagflation = growth down, inflation up; Slowdown = both down."
+            },
+            {
+              "term": "Recession probability",
+              "text": "Average of the New York Fed yield-curve model and the Federal Reserve Board excess-bond-premium model, both for the next 12 months. Low below 20%, elevated 20-35%, high above 35%.",
+              "formula": "P = N(-0.6045 - 0.7374 × monthly average 10y-3m spread)"
+            },
+            {
+              "term": "Recession-now checks",
+              "text": "Sahm rule at or above 0.50, Chicago Fed activity three-month average below -0.70, four-week jobless claims up 15% or more from a year ago, and three or more of payrolls, industrial production, real income ex transfers and real sales lower than six months ago. Two or more triggered reads as likely."
+            },
+            {
+              "term": "Business cycle phase",
+              "text": "Checked in order: recession when two recession checks hold; early when two of a recent recession end, survey new orders rising from below zero, and a steep curve hold; late when three of a flat or recently inverted curve, rising core inflation, unemployment near its three-year low, tightening bank lending, and fed funds above core inflation hold; otherwise mid cycle."
+            },
+            {
+              "term": "Inventory cycle",
+              "text": "Philadelphia Fed new orders minus inventories (three-month average) with the inventory-to-sales ratio. Restocking when orders lead and the gap widens; peaking when the gap narrows; destocking when inventories lead and worsen; bottoming when orders begin catching up."
+            },
+            {
+              "term": "Growth-Trend Timing",
+              "text": "Stay invested while unemployment is at or below its 12-month average. When it rises above, stay invested only while the S&P 500 total return is above its 10-month average (Philosophical Economics, 2016)."
+            },
+            {
+              "term": "3-6 month outlook score",
+              "text": "Weighted blocks scaled to -100..+100: price trend 35%, credit and conditions 25%, labor and growth 20%, recession risk 10%, regime 10%. Risk on at +30 or more, risk off at -30 or less. A rising unemployment trend with price below trend caps the score at neutral. Weights are reasoned from research, not fitted."
+            },
+            {
+              "term": "Financial conditions",
+              "text": "Chicago Fed NFCI 40%, Baa spread against its 12-month average 30%, three-month dollar change 20%, three-month real-yield change 10%. Fed net liquidity (balance sheet minus Treasury account minus reverse repo) is shown for context with no weight."
+            }
+          ]
+        },
+        {
+          "heading": "Limits",
+          "paragraphs": [
+            "The quadrant and score histories use revised data, so they look cleaner than what was known at the time. Research finds macro regimes describe returns during the regime better than they predict returns after detection, and most single macro predictors fail out of sample. Combine this page with price trend and breadth."
+          ]
+        }
+      ],
+      "related": [
+        "intermarket",
+        "overview",
+        "journal",
+        "glossary"
+      ],
+      "links": [
+        {
+          "label": "FRED",
+          "href": "https://fred.stlouisfed.org/"
+        },
+        {
+          "label": "NY Fed yield curve model",
+          "href": "https://www.newyorkfed.org/research/capital_markets/ycfaq"
+        },
+        {
+          "label": "Excess bond premium",
+          "href": "https://www.federalreserve.gov/econres/notes/feds-notes/updating-the-recession-risk-and-the-excess-bond-premium-20161006.html"
+        }
+      ]
+    },
+    {
+      "id": "intermarket",
+      "title": "Intermarket Analysis",
+      "summary": "Compare about 200 ETFs across asset classes, sectors, industries, styles, countries and themes to see what is leading, what is fading and what may come next.",
+      "sections": [
+        {
+          "heading": "Data and refresh",
+          "paragraphs": [
+            "Prices are EODHD end-of-day bars for each ETF, stored in a separate file next to the warehouse. Returns use dividend-adjusted closes, which matters for bond funds. The first load pulls full history (about 210 requests); later loads fetch two weeks and refetch a fund's history when a distribution changes its adjusted prices. It refreshes daily at 18:00 Eastern and when you select Refresh. Funds that duplicate another (for example IAU and GLD) are shown but not ranked."
+          ]
+        },
+        {
+          "heading": "How to read it",
+          "steps": [
+            "Read the regime strip: risk appetite from the ratios, the canary posture, dual momentum, the stock-bond correlation and the market-implied cycle phase.",
+            "Use What's next for decisions: emerging leaders are improving on the rotation graph with a rising score and an established trend; fading leaders are weakening; breakdowns have lost their trend.",
+            "Check the rotation graph for direction. Rotation usually runs clockwise, improving to leading to weakening to lagging, but it is not guaranteed.",
+            "Confirm with the group view and table before acting; extended funds (three ATRs or more above the 21-day average) are often better bought on a pullback."
+          ]
+        },
+        {
+          "heading": "Definitions",
+          "definitions": [
+            {
+              "term": "Composite score",
+              "text": "0-100. 35% blended momentum rank (average of 1, 3, 6, 9 and 12-month returns), 25% relative-strength rank (average excess return over SPY for 1, 3 and 6 months), 20% trend score, 10% nearness to the 52-week high rank, 10% trend stability rank."
+            },
+            {
+              "term": "Trend score",
+              "text": "0-5: one point each for price above the 20, 50 and 200-day averages, the 50-day above the 200-day, and the 200-day rising over 21 sessions."
+            },
+            {
+              "term": "Rotation graph (RRG)",
+              "text": "Weekly. RS-Ratio is 100 plus the 14-week z-score of the smoothed price/SPY ratio; RS-Momentum is 100 plus the 14-week z-score of the ratio's weekly change. It approximates the published method and will not match StockCharts exactly."
+            },
+            {
+              "term": "Extended",
+              "text": "Distance from the 21-day exponential average in units of the 14-day average true range. Above +3 is stretched; below -3 is washed out."
+            },
+            {
+              "term": "Canary (DAA)",
+              "text": "Keller and Keuning: 13612W momentum of VWO and BND. None negative means full risk, one means half, both mean defensive.",
+              "formula": "13612W = (12 × r1m + 4 × r3m + 2 × r6m + r12m) / 4"
+            },
+            {
+              "term": "Dual momentum",
+              "text": "If SPY's 12-month return beats T-bills, hold the stronger of SPY and ACWX; otherwise hold bonds (AGG)."
+            },
+            {
+              "term": "Market-implied cycle phase",
+              "text": "60% Spearman fit between sector excess returns over six months and Fidelity's sector performance by phase, plus 40% ratio votes. Unclear when the top two phases are within 0.1."
+            },
+            {
+              "term": "Ratio state",
+              "text": "Up when the ratio is above its 50-day average and that average is rising over 21 sessions; down when both are reversed; mixed otherwise. Risk appetite averages the risk-on sign of each ratio's state."
+            },
+            {
+              "term": "Base rate",
+              "text": "Median forward excess return over SPY after funds were in the same rotation quadrant and trend strength, pooled across this universe over about six years. Edge compares a state with all samples. Small edges are normal; rotation quadrants have weak forecasting power."
+            }
+          ]
+        },
+        {
+          "heading": "Limits",
+          "paragraphs": [
+            "Momentum is the best-supported 3-12 month signal for asset classes and industries. Business-cycle sector rotation and rotation-graph quadrants have much weaker evidence; use them as context. The fund list is chosen today, so history has survivorship bias. ETF volume includes hedging and arbitrage, so money-flow measures are weak hints."
+          ]
+        }
+      ],
+      "related": [
+        "macro",
+        "industries",
+        "overview",
+        "glossary"
+      ],
+      "links": [
+        {
+          "label": "Faber: relative strength strategies",
+          "href": "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=1585517"
+        },
+        {
+          "label": "Fidelity business cycle approach",
+          "href": "https://www.fidelity.com/webcontent/ap101883-markets_sectors-content/21.01.0/business_cycle/Business_Cycle_Sector_Approach_2020.pdf"
+        }
+      ]
+    },
+    {
       "id": "watchlists",
       "title": "Watchlists",
       "summary": "Track manually selected securities or the current members of a saved screen.",

@@ -2246,7 +2246,7 @@ export async function runQueuedJob(db, job, { provider, journalClient } = {}) {
   }
 }
 
-export function createService({ db, provider, journalClient, workers = true, preparedOnly = process.env.MARKET_PRECOMPUTE === '1' } = {}) {
+export function createService({ db, provider, journalClient, workers = true, preparedOnly = process.env.MARKET_PRECOMPUTE === '1', marketContext = null } = {}) {
   const engine = createServiceEngine(db);
   const workerPath = new URL('./job-worker.mjs', import.meta.url);
   let pumpScheduled = false;
@@ -2573,6 +2573,16 @@ export function createService({ db, provider, journalClient, workers = true, pre
       };
       const rowPage = () => [parseCount(query.page, 1, 100_000, 1), parseCount(query.perPage, 1, 250, 50)];
 
+      if (area === 'macro' || area === 'intermarket') {
+        if (!marketContext) return response({ error: 'Macro and intermarket analysis are not configured for this workspace' }, 503);
+        if (!item && method === 'GET') return response(marketContext.read(area));
+        if (item === 'refresh' && !action && method === 'POST') {
+          if (area === 'intermarket' && !marketContext.canRefresh?.(area)) return response({ error: 'Set EODHD_API_KEY to load ETF prices' }, 409);
+          marketContext.refresh(area);
+          return response(marketContext.read(area), 202);
+        }
+        return response({ error: 'Route not found' }, 404);
+      }
       if (area === 'research-notes') {
         const outcome = researchNotes.route({ method, item, query, body, resolvePoint: asContext,
           resolveIdentity: (point, id) => stockIdentity(db, point, id) });
